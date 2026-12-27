@@ -387,12 +387,20 @@ public final class Viewer {
         var order = PackManifest.order(packs.stream().map(Archive::manifest).toList());
         var indices = new HashMap<PackManifest.Id, Integer>();
         for (int i = 0; i < packs.size(); i++) indices.put(packs.get(i).manifest().id(), i);
+        var result = new JsonObject();
         var views = new JsonArray();
         for (var id : order) {
             int index = indices.get(id);
             var view = new JsonObject();
             view.addProperty("index", index);
             var document = packs.get(index).document();
+            try {
+                String minimum = document.minimumEngineVersion();
+                if (!document.supportsEngine(Library.CLIENT)) view.addProperty("incompatible", true);
+                else if (minimum != null) result.addProperty("entityVersion", minimum);
+            } catch (RuntimeException e) {
+                view.addProperty("versionError", e.getMessage());
+            }
             try {
                 if (!document.clientSettings().isEmpty()) view.add("settings", document.source().get("settings"));
             } catch (RuntimeException e) {
@@ -403,7 +411,6 @@ public final class Viewer {
             view.add("paths", paths);
             views.add(view);
         }
-        var result = new JsonObject();
         result.add("views", views);
         result.add("visible", visible(packs));
         return result.toString();

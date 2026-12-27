@@ -20,6 +20,77 @@ test("flat texture fallback honors explicit PNG and TGA references", () => {
   expect(textureURL(pack, "textures/foo")).toBeUndefined();
 });
 
+test.describe("layered actor packs", () => {
+  const base = { uuid: "00000000-0000-0000-0000-000000000001", version: [1, 0, 0] };
+  const top = { uuid: "00000000-0000-0000-0000-000000000002", version: [1, 0, 0] };
+  const json = (document: object) => strToU8(JSON.stringify(document));
+  const pack = (entries: Record<string, Uint8Array>) =>
+    new File([zipSync(entries).slice()], "test.mcpack");
+
+  test("an entity in the upper pack keeps unrelated attachable overrides in pack order", async () => {
+    const item = (skin: string) =>
+      json({
+        format_version: "1.10.0",
+        "minecraft:attachable": {
+          description: { identifier: "demo:item", textures: { skin } },
+        },
+      });
+    const lower = pack({
+      "manifest.json": json({ format_version: 2, header: base }),
+      "attachables/base.json": item("base"),
+    });
+    const upper = pack({
+      "manifest.json": json({ format_version: 2, header: top, dependencies: [base] }),
+      "attachables/override.json": item("override"),
+      "entity/actor.json": json({
+        format_version: "1.10.0",
+        "minecraft:client_entity": { description: { identifier: "demo:actor" } },
+      }),
+    });
+    const data = await read([upper, lower]);
+    try {
+      expect(data.stack?.problems).toEqual([]);
+      const selected = data.library?.actors.find((a) => a["minecraft:attachable"]);
+      expect(selected?.["minecraft:attachable"]?.description.textures?.skin).toBe("override");
+    } finally {
+      release(data);
+    }
+  });
+
+  test("the top manifest selects actor versions before a path override hides the base file", async () => {
+    const actor = (version: string, skin: string) =>
+      json({
+        format_version: "1.10.0",
+        "minecraft:client_entity": {
+          description: { identifier: "demo:actor", min_engine_version: version, textures: { skin } },
+        },
+      });
+    const lower = pack({
+      "manifest.json": json({ format_version: 2, header: { ...base, min_engine_version: [1, 26, 60] } }),
+      "entity/actor.json": actor("1.21.40", "current"),
+      "entity/older.json": actor("1.10.0", "older"),
+    });
+    for (const [patch, expected] of [[39, "older"], [40, "current"], [41, "newer"]] as const) {
+      const upper = pack({
+        "manifest.json": json({
+          format_version: 2,
+          header: { ...top, min_engine_version: [1, 21, patch] },
+          dependencies: [base],
+        }),
+        "entity/actor.json": actor("1.21.41", "newer"),
+      });
+      const data = await read([upper, lower]);
+      try {
+        expect(data.stack?.problems).toEqual([]);
+        const selected = data.library?.actors[0]["minecraft:client_entity"]?.description;
+        expect.soft(selected?.textures?.skin).toBe(expected);
+      } finally {
+        release(data);
+      }
+    }
+  });
+});
+
 test("the viewer binds setting defaults from each pack before actor initialization", async () => {
   const base = { uuid: "00000000-0000-0000-0000-000000000001", version: "1.0.0" };
   const top = { uuid: "00000000-0000-0000-0000-000000000002", version: "1.0.0" };

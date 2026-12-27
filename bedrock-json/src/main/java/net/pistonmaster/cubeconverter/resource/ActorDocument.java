@@ -90,17 +90,26 @@ public final class ActorDocument {
                 ? new JsonPrimitive(p.getAsString().toLowerCase(Locale.ROOT)) : line;
     }
 
-    static JsonObject read(JsonObject document, String section) {
+    static EntityLayers.Definition read(JsonObject document, String section) {
         if (!(document.get(section) instanceof JsonObject actor)) return null;
         var root = JsonInput.root(document);
         var description = root.field(section).field("description");
         description.get("identifier", JsonCodecs.STRING);
-        if (description.has("min_engine_version")) description.get("min_engine_version", BedrockCodecs.ENGINE_VERSION);
         // Unversioned inputs include partial descriptions supplied by hosts.
-        if (!root.has("format_version")) return actor;
-        var version = root.get("format_version", VERSION);
-        validate(description, version, section.equals("minecraft:attachable"));
-        return normalize(actor, version);
+        boolean attachable = section.equals("minecraft:attachable");
+        var version = root.get("format_version", VERSION, null);
+        SemanticVersion minimum = null;
+        if (version == null || attachable) {
+            if (description.has("min_engine_version")) description.get("min_engine_version", BedrockCodecs.ENGINE_VERSION);
+        } else {
+            minimum = version.compareTo(LEGACY) < 0 ? SemanticVersion.BASE
+                    : description.get("min_engine_version", SemanticVersion.DECODER, SemanticVersion.BASE);
+        }
+        if (version != null) {
+            validate(description, version, attachable);
+            actor = normalize(actor, version);
+        }
+        return new EntityLayers.Definition(actor, minimum);
     }
 
     private static void validate(JsonInput description, FormatVersion version, boolean attachable) {
@@ -175,13 +184,13 @@ public final class ActorDocument {
 
     static ResourceDocument discovery(String section) {
         return (root, sink) -> {
-            var actor = candidate(root.object(), section);
-            if (actor != null) sink.add(section, actor.getAsJsonObject("description").get("identifier").getAsString(), actor);
+            var definition = candidate(root.object(), section);
+            if (definition != null) sink.add(section, definition.identifier(), definition.actor());
         };
     }
 
     /** Catalogs without a diagnostic channel skip malformed siblings. */
-    static JsonObject candidate(JsonObject document, String section) {
+    static EntityLayers.Definition candidate(JsonObject document, String section) {
         try {
             return read(document, section);
         } catch (CodecException invalid) {

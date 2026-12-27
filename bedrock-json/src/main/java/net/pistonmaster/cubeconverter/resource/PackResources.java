@@ -42,6 +42,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,16 +63,8 @@ public final class PackResources {
     public record Layer(String name, PackFiles<byte[]> files) {
         /** Use the winning resource's layer, even when it comes from a dependency. */
         public String minimumEngineVersion() {
-            var document = manifest();
+            var document = PackManifestReader.manifest(files);
             return document == null ? null : document.minimumEngineVersion();
-        }
-
-        private PackManifestReader.Document manifest() {
-            String path = PackLayout.manifest(files);
-            if (path == null) return null;
-            byte[] data = files.get(path);
-            var manifest = PackJson.object(data);
-            return PackManifestReader.DOCUMENT.decode(manifest);
         }
     }
     public record Problem(String pack, String path, RuntimeException cause) {}
@@ -83,23 +76,28 @@ public final class PackResources {
 
     private final List<Layer> layers;
     private final int[] target;
+    private final int[] entityTarget;
     private final Consumer<Problem> report;
 
     public PackResources(List<Layer> layers, String engineVersion, Consumer<Problem> report) {
         var version = BedrockCodecs.ENGINE_VERSION.decode(new JsonPrimitive(engineVersion));
         this.target = new int[]{version.major(), version.minor(), version.patch()};
-        this.layers = layers.stream().filter(layer -> {
+        var versions = new EntityLayers.PackVersions(target);
+        var compatible = new ArrayList<Layer>();
+        for (var layer : layers) {
+            boolean include;
             try {
-                var document = layer.manifest();
-                if (document == null || document.supportsEngine(version)) return true;
+                include = versions.include(layer.files);
             } catch (RuntimeException error) {
                 report.accept(new Problem(layer.name, "manifest.json", error));
-                return true;
+                include = true;
             }
-            report.accept(new Problem(layer.name, PackLayout.manifest(layer.files),
+            if (include) compatible.add(layer);
+            else report.accept(new Problem(layer.name, PackLayout.manifest(layer.files),
                     new IllegalArgumentException("Pack requires a newer engine than " + version)));
-            return false;
-        }).toList();
+        }
+        this.layers = List.copyOf(compatible);
+        this.entityTarget = versions.target();
         this.report = report;
     }
 
@@ -698,27 +696,24 @@ public final class PackResources {
     private Entities loadEntities() {
         var groups = new LinkedHashMap<String, EntityLayers>();
         var sources = new LinkedHashMap<String, File>();
-        var selector = new EntityVersions(target);
         for (var files : documents.get()) {
-            var candidates = new LinkedHashMap<String, Map<JsonObject, File>>();
-            for (var file : files) {
-                if (!file.path.startsWith("entity/")) continue;
+            var candidates = new LinkedHashMap<String, List<EntityLayers.Definition>>();
+            var origins = new IdentityHashMap<EntityLayers.Definition, File>();
+            for (var file : files.stream().filter(f -> f.path.startsWith("entity/"))
+                    .sorted(Comparator.comparing(File::path)).toList()) {
                 read(file, () -> {
-                    var actor = ActorDocument.read(file.json(), "minecraft:client_entity");
-                    if (actor == null) return;
-                    String id = actorId(actor);
-                    EntityLayers.minimumVersion(actor);
-                    candidates.computeIfAbsent(id, ignored -> new LinkedHashMap<>()).put(actor, file);
+                    var definition = ActorDocument.read(file.json(), "minecraft:client_entity");
+                    if (definition == null) return;
+                    String id = actorId(definition.actor());
+                    candidates.computeIfAbsent(id, ignored -> new ArrayList<>()).add(definition);
+                    origins.put(definition, file);
                 });
             }
-            candidates.forEach((id, versions) -> {
-                read(versions.values().iterator().next(), () -> {
-                    var best = selector.select(versions.keySet(), EntityLayers::minimumVersion);
-                    if (best == null) return;
-                    groups.computeIfAbsent(id, ignored -> new EntityLayers(target)).addSelected(best);
-                    sources.put(id, versions.get(best));
-                });
-            });
+            candidates.forEach((id, versions) -> read(origins.get(versions.get(0)), () -> {
+                var group = groups.computeIfAbsent(id, ignored -> new EntityLayers(entityTarget));
+                var best = group.addPack(versions);
+                if (best != null) sources.put(id, origins.get(best));
+            }));
         }
         var data = new LinkedHashMap<String, BedrockEntityData>();
         var descriptions = new LinkedHashMap<String, JsonObject>();

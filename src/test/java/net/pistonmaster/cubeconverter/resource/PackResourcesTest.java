@@ -508,6 +508,115 @@ class PackResourcesTest {
         var actors = new EntityCatalog(List.of(files, top), "1.21.0");
         assertEquals("1.0.0", actors.resolve("probe").getAsJsonObject("description").get("min_engine_version").getAsString());
         assertNull(actors.resolve("missing"));
+        assertEquals("1.0.0", resources(files, top).entityDescription("minecraft:probe")
+                .get("min_engine_version").getAsString());
+    }
+
+    @Test
+    void newestCompatibleEntityWinsEvenWhenAnOlderFileIsInTheTopPack() {
+        var base = PackFiles.of(Map.of(
+                "manifest.json", bytes("{header:{min_engine_version:[1,20,0]}}"),
+                "entity/pig.json", bytes("""
+                        {"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:pig",
+                         "min_engine_version":"1.18.0","textures":{"skin":"current"}}}}
+                        """)));
+        var top = PackFiles.of(Map.of(
+                "pack_manifest.json", bytes("{header:{min_engine_version:[1,18,0]}}"),
+                "entity/old.json", bytes("""
+                        {"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:pig",
+                         "min_engine_version":"1.10.0","textures":{"skin":"old"}}}}
+                        """)));
+        var selected = new EntityCatalog(List.of(base, top), "1.21.0").resolve("demo:pig");
+        assertEquals("current", selected.getAsJsonObject("description").getAsJsonObject("textures").get("skin").getAsString());
+        assertEquals("current", resources(base, top).entities().get("demo:pig").resources().textures().get("skin"));
+    }
+
+    @Test
+    void sameVersionFilesApplyInPathOrderWithinAPackAndThenInLayerOrder() {
+        String definition = """
+                {"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:pig",
+                 "min_engine_version":"1.10.0","textures":{"skin":"%s"}}}}
+                """;
+        var files = new LinkedHashMap<String, byte[]>();
+        files.put("entity/z.json", bytes(definition.formatted("last")));
+        files.put("entity/a.json", bytes(definition.formatted("first")));
+        var base = PackFiles.of(files);
+        var top = PackFiles.of(Map.of("entity/a.json", bytes(definition.formatted("override"))));
+        var selected = resources(base).entities().get("demo:pig");
+        assertNotNull(selected);
+        assertEquals("last", selected.resources().textures().get("skin"));
+        var raw = new EntityCatalog(List.of(base), "1.21.0").resolve("demo:pig");
+        assertEquals("last", raw.getAsJsonObject("description").getAsJsonObject("textures").get("skin").getAsString());
+        assertEquals("override", resources(base, top).entities().get("demo:pig").resources().textures().get("skin"));
+        assertTrue(problems.isEmpty());
+    }
+
+    @Test
+    void differentEntityVersionsDoNotShareTextures() {
+        var base = PackFiles.of(Map.of("entity/a.json", bytes("""
+                {"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:pig",
+                 "textures":{"skin":"base"}}}}
+                """)));
+        var top = PackFiles.of(Map.of("entity/a.json", bytes("""
+                {"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:pig",
+                 "min_engine_version":"1.20.0","geometry":{"default":"geometry.new"}}}}
+                """)));
+        var actor = resources(base, top).entities().get("demo:pig").resources();
+        assertEquals("geometry.new", actor.geometries().get("default"));
+        assertTrue(actor.textures().isEmpty());
+    }
+
+    @Test
+    void clientEntityVersionsRankPrereleasesNumericallyAndIgnoreBuildMetadata() {
+        String definition = """
+                {"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"demo:pig",
+                 "min_engine_version":"%s","textures":{"skin":"%s"}}}}
+                """;
+        var alpha = PackFiles.of(Map.of(
+                "entity/a.json", bytes(definition.formatted("1.21.0-beta.10", "newer")),
+                "entity/z.json", bytes(definition.formatted("1.21.0-beta.9", "older"))));
+        var release = PackFiles.of(Map.of("entity/pig.json", bytes(definition.formatted("1.21", "release"))));
+        var build = PackFiles.of(Map.of("entity/pig.json", bytes(definition.formatted("1.21.0+build", "build"))));
+        var selected = resources(alpha).entities().get("demo:pig");
+        assertNotNull(selected);
+        assertEquals("newer", selected.resources().textures().get("skin"));
+        assertEquals("release", resources(release, alpha).entities().get("demo:pig").resources().textures().get("skin"));
+        assertEquals("release", resources(build, release).entities().get("demo:pig").resources().textures().get("skin"));
+        assertEquals("build", resources(release, build).entities().get("demo:pig").resources().textures().get("skin"));
+        assertTrue(problems.isEmpty());
+    }
+
+    @Test
+    void malformedEntityVersionsDoNotDisplaceCompatibleDefinitions() {
+        String definition = """
+                {"format_version":"1.26.0","minecraft:client_entity":{"description":{"identifier":"demo:pig",
+                 "min_engine_version":%s,"textures":{"skin":"%s"}}}}
+                """;
+        var base = PackFiles.of(Map.of("entity/a.json", bytes(definition.formatted("\"1.8.0\"", "base"))));
+        for (String invalid : List.of("[1,20,0]", "1", "\"1.020.0\"", "\"1.20.0-rc.01\"", "\"1.20-beta\"", "\"1+build\"")) {
+            problems.clear();
+            var top = PackFiles.of(Map.of("entity/z.json", bytes(definition.formatted(invalid, "invalid"))));
+            assertEquals("base", resources(base, top).entities().get("demo:pig").resources().textures().get("skin"), invalid);
+            assertEquals(List.of("entity/z.json"), problems.stream().map(PackResources.Problem::path).toList());
+        }
+    }
+
+    @Test
+    void rawEntityCatalogSkipsUnreadableManifestVersionsAndIncompatibleOverrides() {
+        var base = PackFiles.of(Map.of(
+                "entity/pig.json", bytes("""
+                        {"minecraft:client_entity":{"description":{"identifier":"demo:pig","textures":{"skin":"base"}}}}
+                        """)));
+        var future = PackFiles.of(Map.of(
+                "pack_manifest.json", bytes("{header:{min_engine_version:[99,0,0]}}"),
+                "entity/pig.json", bytes("""
+                        {"minecraft:client_entity":{"description":{"identifier":"demo:pig","textures":{"skin":"future"}}}}
+                        """)));
+        for (String invalid : List.of("null", "{", "{header:{min_engine_version:'bad'}}")) {
+            var upper = PackFiles.of(Map.of("manifest.json", bytes(invalid)));
+            var selected = new EntityCatalog(List.of(base, future, upper), "1.21.0").resolve("demo:pig");
+            assertEquals("base", selected.getAsJsonObject("description").getAsJsonObject("textures").get("skin").getAsString());
+        }
     }
 
     @Test
