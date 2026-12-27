@@ -160,7 +160,7 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
             this.expression = expression;
             var animation = resolvedClip(id);
             clip = animation == null ? null : new ClipPlayer(viewer, animation);
-            player = resolvedController(id) == null ? null : new Player(id);
+            player = resolvedController(id) == null ? null : new Player(id, expression);
         }
 
         void reset() {
@@ -180,15 +180,12 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
             float weight = inherited * engine.value(expression);
             if (weight < Math.ulp(1F)) return;
             if (player != null) {
-                // The settled state inherits its weight. Crossfades supply their own state weights.
-                var before = weight == 1 ? null : pose.copy();
                 try {
                     player.advance(player.definition.initial(), player.deferred, frameDelta, weight, true, pose);
                     finished = player.current().complete();
                 } finally {
                     bind(null);
                 }
-                if (before != null) pose.weight(before, weight);
                 states.add(player.id.substring(player.id.lastIndexOf('.') + 1) + " / " + player.current().name);
             } else if (clip != null) {
                 animationTime = clip.play(frameDelta, weight, pose);
@@ -201,14 +198,17 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
         final String id;
         final AnimationController definition;
         final boolean deferred;
+        final Expression weight;
 
-        Player(String id) {
+        Player(String id, Expression weight) {
+            this.weight = weight;
             this.id = id;
             definition = resolvedController(id);
             var version = resources.deferred.get(id);
             deferred = version != null && version.get();
         }
 
+        @Override protected float referenceWeight() { return engine.value(weight); }
         @Override protected Layer createState(String name) { return new Layer(name, definition.states().get(name)); }
         @Override protected Viewer.Pose emptyPose() { return viewer.new Pose(); }
         @Override protected void blend(Viewer.Pose out, Viewer.Pose before, Viewer.Pose after, float progress) {

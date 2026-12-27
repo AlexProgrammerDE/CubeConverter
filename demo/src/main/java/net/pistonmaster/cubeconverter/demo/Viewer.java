@@ -683,16 +683,6 @@ public final class Viewer {
             }
         }
 
-        Pose copy() {
-            var copy = new Pose();
-            bones.forEach((bone, value) -> copy.bones.get(bone).set(value));
-            return copy;
-        }
-
-        void weight(Pose before, float weight) {
-            bones.forEach((bone, value) -> value.weight(before.bones.get(bone), weight));
-        }
-
         void blend(Pose before, Pose after, float progress) {
             bones.forEach((bone, value) -> value.blend(before.bones.get(bone), after.bones.get(bone), bindAngles(bone), progress));
         }
