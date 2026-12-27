@@ -40,6 +40,7 @@ export async function prepare(
 ) {
   const entry = pack.models[index];
   const java = new Viewer(entry.doc, entry.index);
+  if (pack.settings) java.packSettings(JSON.stringify(pack.settings));
   const actor = actorFor(pack, index);
   const data = actor && description(actor);
   const scenes: Scene[] = [];

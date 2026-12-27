@@ -97,6 +97,47 @@ class PackResourcesTest {
     }
 
     @Test
+    void packSettingsUseExactNamesAndTheHighestCompatibleDefaultOfTheRequestedType() {
+        var base = PackFiles.of(Map.of("manifest.json", bytes("""
+                {"format_version":3,"header":{},"settings":[
+                  {"type":"label","text":"Controls"},
+                  {"type":"slider","text":"Size","name":"test:size","min":1,"max":5,"step":1,"default":3},
+                  {"type":"toggle","text":"Glow","name":"test:glow","default":true},
+                  {"type":"dropdown","text":"Model","name":"test:model","default":"high","options":[
+                    {"name":"high","text":"High"},{"name":"low","text":"Low"}]},
+                  {"type":"multiselect","text":"Colors","name":"test:colors","defaults":["red","blue"],"options":[
+                    {"name":"red","text":"Red"},{"name":"green","text":"Green"},{"name":"blue","text":"Blue"}]}
+                ]}
+                """)));
+        var top = PackFiles.of(Map.of("manifest.json", bytes("""
+                {"format_version":3,"header":{},"settings":[
+                  {"type":"slider","text":"Size","name":"test:size","min":1,"max":5,"step":1,"default":2}]}
+                """)));
+        var broken = PackFiles.of(Map.of("manifest.json", bytes("""
+                {"format_version":3,"header":{},"settings":[{"type":"slider","name":"test:size"}]}
+                """)));
+        var legacy = PackFiles.of(Map.of("manifest.json", bytes("""
+                {"format_version":2,"header":{},"settings":[
+                  {"type":"toggle","text":"Glow","name":"test:glow","default":false}]}
+                """)));
+        var settings = resources(base, top, broken, legacy).settings();
+        assertEquals(2, settings.slider("test:size"));
+        assertEquals(0, settings.slider("test:glow"));
+        assertEquals(0, settings.slider("size"));
+        assertTrue(settings.enabled("test:glow"));
+        assertFalse(settings.enabled("TEST:GLOW"));
+        assertFalse(settings.enabled("test:size"));
+        assertTrue(settings.selected("test:model", "high"));
+        assertFalse(settings.selected("test:model", "low"));
+        assertTrue(settings.selected("test:colors", "blue"));
+        assertTrue(settings.selected("test:colors", "red"));
+        assertFalse(settings.selected("test:colors", "RED"));
+        assertFalse(settings.selected("test:colors", "green"));
+        assertFalse(settings.selected("test:size", "2"));
+        assertEquals(List.of("layer2"), problems.stream().map(PackResources.Problem::pack).toList());
+    }
+
+    @Test
     void performanceTiersAboveFiveTieAtTheHighestProfile() {
         var doc = PackManifestReader.DOCUMENT.decode(PackJson.object("""
                 {"subpacks":[{"folder_name":"first","memory_performance_tier":7},

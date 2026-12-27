@@ -2,6 +2,7 @@ import { strFromU8, strToU8, zipSync, unzipSync } from "fflate";
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { Viewer } from "../src/runtime";
+import { prepare } from "../src/preview";
 import { textureURL } from "../src/textures";
 import { read, release, type Pack } from "../src/files";
 
@@ -17,6 +18,87 @@ test("flat texture fallback honors explicit PNG and TGA references", () => {
   expect(textureURL(pack, "textures/foo.png")).toBe("png");
   expect(textureURL(pack, "textures/foo.tga")).toBe("tga");
   expect(textureURL(pack, "textures/foo")).toBeUndefined();
+});
+
+test("the viewer binds setting defaults from each pack before actor initialization", async () => {
+  const base = { uuid: "00000000-0000-0000-0000-000000000001", version: "1.0.0" };
+  const top = { uuid: "00000000-0000-0000-0000-000000000002", version: "1.0.0" };
+  const json = (document: object) => strToU8(JSON.stringify(document));
+  const pack = (entries: Record<string, Uint8Array>) =>
+    new File([zipSync(entries).slice()], "test.mcpack");
+  const data = await read([
+    pack({
+      "manifest.json": json({
+        format_version: 3,
+        header: top,
+        dependencies: [base],
+        settings: [
+          { type: "toggle", name: "test:on", text: "On", default: true },
+          {
+            type: "multiselect",
+            name: "test:colors",
+            text: "Colors",
+            options: [
+              { name: "red", text: "Red" },
+              { name: "blue", text: "Blue" },
+            ],
+            defaults: ["blue"],
+          },
+        ],
+      }),
+      "entity/test.json": json({
+        format_version: "1.26.0",
+        "minecraft:client_entity": {
+          description: {
+            identifier: "test:actor",
+            geometry: { default: "geometry.test" },
+            scripts: {
+              initialize: [
+                "v.height=q.is_pack_setting_enabled('test:on')?q.get_pack_setting('test:level'):0;",
+              ],
+            },
+          },
+        },
+      }),
+    }),
+    pack({
+      "manifest.json": json({
+        format_version: 3,
+        header: base,
+        settings: [
+          { type: "toggle", name: "test:on", text: "On", default: false },
+          {
+            type: "slider",
+            name: "test:level",
+            text: "Level",
+            min: 1,
+            max: 5,
+            step: 1,
+            default: 3,
+          },
+        ],
+      }),
+      "models/entity/test.geo.json": json({
+        format_version: "1.12.0",
+        "minecraft:geometry": [
+          {
+            description: { identifier: "geometry.test", texture_width: 16, texture_height: 16 },
+            bones: [{ name: "arm", cubes: [{ origin: [0, 0, 0], size: [1, 1, 1], uv: [0, 0] }] }],
+          },
+        ],
+      }),
+    }),
+  ]);
+  try {
+    const { java } = await prepare(data, 0, 0, true, true);
+    java.sample(0, 0, {});
+    expect(java.evaluate("v.height", 0)).toBe(3);
+    expect(java.evaluate("q.get_pack_setting('test:on')", 0)).toBe(0);
+    expect(java.evaluate("q.is_pack_setting_selected('test:colors','blue')", 0)).toBe(1);
+    expect(java.evaluate("q.is_pack_setting_selected('test:colors','red')", 0)).toBe(0);
+  } finally {
+    release(data);
+  }
 });
 
 test("a broken MCB entry leaves sibling models and layer-aware textures usable", async () => {

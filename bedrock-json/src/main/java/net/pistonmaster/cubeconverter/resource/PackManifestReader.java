@@ -42,7 +42,7 @@ public final class PackManifestReader {
                               String selectionText) implements Setting {}
 
     private static final JsonDecoder<Option> OPTION = in -> new Option(in.get("name", STRING), in.get("text", STRING));
-    private static final JsonDecoder<Setting> SETTING = in -> {
+    public static final JsonDecoder<Setting> SETTING = in -> {
         String text = in.get("text", STRING);
         String type = in.get("type", STRING);
         if (type.equals("label")) return new Label(text);
@@ -114,6 +114,11 @@ public final class PackManifestReader {
 
         public List<ScriptDependency> scripts() { return dependencies(input(), true, SCRIPT); }
         public List<Setting> settings() { return input().list("settings", SETTING); }
+
+        /** Only version 3 manifests register their settings with the client. */
+        public List<Setting> clientSettings() {
+            return input().has("settings") && formatVersion() == 3 ? settings() : List.of();
+        }
 
         /** Legacy declarations take precedence even when the pack also supplies performance tiers. */
         public Subpack preferredSubpack(int deviceTier) {
