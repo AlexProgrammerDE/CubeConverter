@@ -75,6 +75,24 @@ class ResourceLibraryTest {
         assertTrue(library.find("geometry", "geometry.c").orElseThrow().value().has("geometry.c:geometry.a"));
     }
 
+    @Test void invalidGeometryCannotShadowAValidFileWithTheSamePathOrIdentifier() {
+        var base = new PackManifest(new PackManifest.Id(new UUID(0, 1), "1"), List.of());
+        var child = new PackManifest(new PackManifest.Id(new UUID(0, 2), "1"), List.of(base.id()));
+        var low = new ResourceLibrary.Pack(base, Map.of("models/base.json", json("""
+                {"format_version":"1.21.0","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                  "bones":[{"name":"lower"}]}]}
+                """)));
+        var invalid = json("""
+                {"format_version":"1.21.0","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                  "bones":[{"name":"upper","locators":{"tip":{"rotation":[0,0,0]}}}]}]}
+                """);
+        for (String path : List.of("models/base.json", "models/other.json")) {
+            var high = new ResourceLibrary.Pack(child, Map.of(path, invalid));
+            var library = new ResourceLibrary(List.of(high, low));
+            assertEquals("lower", library.geometry("geometry.actor").orElseThrow().bones().get(0).getName());
+        }
+    }
+
     @Test void brokenSamplesDoNotBlockMetadataOrTheNextEvent() {
         var catalog = ResourceLibrary.SOUND_ENTRIES.decode(json("""
                 {"sound_definitions":{"bad":{"category":"ui","sounds":[{"weight":1e30}]},
