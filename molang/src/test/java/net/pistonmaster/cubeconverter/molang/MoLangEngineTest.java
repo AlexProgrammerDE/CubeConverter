@@ -631,6 +631,63 @@ class MoLangEngineTest {
     }
 
     @Test
+    void rejectsNonNumericOperandsWithoutRestrictingDynamicValues() throws Exception {
+        for (String invalid : List.of("'abc'+1", "1-'abc'", "2*'abc'", "'abc'/2", "!'abc'", "-('abc')",
+                "1 && 'abc'", "'abc' || 1", "v.x <= 'abc'", "math.min(1,'abc')",
+                "q.bone_origin('fixed') + 1", "math.abs(QUERY.BONE_ROTATION('fixed'))",
+                "q.get_name < 1", "!q.equipped_item_is_attachable(0)", "!q.spellcolor", "1 + q.bone_orientation_trs('a')")) {
+            assertThrows(ParseException.class, () -> MoLangEngine.parse(invalid), invalid);
+        }
+        for (String valid : List.of("v.name='abc'; return v.name + 1;", "'abc'=='x'", "'abc' != 0",
+                "q.get_name?1:0", "('abc'??'x')+1", "(q.is_alive?'a':'b')+1", "q.property('a')+1",
+                "v.p=q.bone_origin('x'); return v.p.x+1;", "math.abs(q.get_locator_offset('arm', 0))")) {
+            assertDoesNotThrow(() -> MoLangEngine.parse(valid), valid);
+        }
+    }
+
+    @Test
+    void selectsStringOperandChecksAtTheControllerVersionBoundary() {
+        var before = MoLangParser.Rules.forPack("1.17.30");
+        var after = MoLangParser.Rules.forPack("1.17.40");
+        assertDoesNotThrow(() -> MoLangParser.parseSyntax("'abc' / 'abc'", before));
+        assertThrows(ParseException.class, () -> MoLangParser.parseSyntax("'abc' / 'abc'", after));
+        assertThrows(ParseException.class, () -> MoLangParser.parseSyntax("q.get_name + 1", before));
+        assertDoesNotThrow(() -> MoLangParser.parseSyntax("math.abs('a')",
+                MoLangParser.Rules.forAnimationController("1.20.40", "1.17.30")));
+        assertThrows(ParseException.class, () -> MoLangParser.parseSyntax("math.abs('a')",
+                MoLangParser.Rules.forAnimationController("1.20.50", "1.17.30")));
+    }
+
+    @Test
+    void olderGroupsKeepOnlyTheirFirstExpression() throws IOException {
+        final var scope = scope();
+        final var older = new MoLangEngine.CompiledExpressions(MoLangParser.Rules.forPack("1.17.30"));
+        final var current = new MoLangEngine.CompiledExpressions(MoLangParser.Rules.forPack("1.17.40"));
+        assertEquals(3F, older.eval(scope, "1+(2 3)").getAsNumber());
+        assertEquals(8F, older.eval(scope, "4*(2(3)+1)").getAsNumber());
+        assertEquals(1F, older.eval(scope, "(math.pi(1)) == math.pi").getAsNumber());
+        assertThrows(ParseException.class, () -> older.eval(scope, "v.x=1 2;"));
+        assertThrows(ParseException.class, () -> older.eval(scope, "1+(2())"));
+        for (String invalid : List.of("1+(2 3)", "4*(2(3)+1)", "(math.pi(1)) == math.pi", "array.values[1 2]")) {
+            assertThrows(ParseException.class, () -> current.eval(scope, invalid), invalid);
+        }
+    }
+
+    @Test
+    void validatesCallTargetsAndParameterCountsBeforeEvaluation() {
+        for (String invalid : List.of("q.health()", "QUERY.is_alive()", "q.get_pack_setting()",
+                "math.pi()", "math.pi(1)", "math.abs", "math.max(1)", "math.sin(1,2)", "math.random()",
+                "math.random_integer(1,2,3)", "math.die_roll(1,2)", "MATH.DIE_ROLL_INTEGER(1,2,3,4)",
+                "v.x()", "temp.x(1)", "c.x(1)", "(q.health)(1)", "q.health(1)(2)", "1(2)")) {
+            assertThrows(ParseException.class, () -> MoLangParser.parse(invalid), invalid);
+        }
+        for (String valid : List.of("q.health", "q.is_alive(1)", "q.property('pack:key')", "math.pi",
+                "math.die_roll(1,1,1)", "math.random_integer(1,1)", "host.callback()")) {
+            assertDoesNotThrow(() -> MoLangParser.parse(valid), valid);
+        }
+    }
+
+    @Test
     void sharesStatementAdmissionDecimalFractionsAndReaderParsing() throws Exception {
         final Scope scope = scope();
         MoLangEngine.eval(scope, "v.a=7;");

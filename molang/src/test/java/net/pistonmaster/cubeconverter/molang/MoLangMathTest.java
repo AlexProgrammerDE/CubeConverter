@@ -20,6 +20,7 @@ package net.pistonmaster.cubeconverter.molang;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import net.pistonmaster.cubeconverter.molang.parser.ParseException;
 import net.pistonmaster.cubeconverter.molang.parser.ast.Expression;
 import net.pistonmaster.cubeconverter.molang.runtime.Scope;
 import net.pistonmaster.cubeconverter.molang.runtime.value.Function;
@@ -47,7 +48,7 @@ class MoLangMathTest {
             {"copy_sign", 3F, -1F}, {"cos", 60F}, {"exp", 1.5F}, {"floor", -1.2F}, {"hermite_blend", .3F},
             {"lerp", 2F, 6F, .25F}, {"ln", 10F}, {"max", 2F, 7F}, {"min", 2F, 7F}, {"mod", -7F, 3F},
             {"pow", .7F, 2F}, {"round", 2.5F}, {"sin", 36F}, {"sqrt", 2F}, {"trunc", -2.7F}, {"d2r", 180F},
-            {"r2d", 1F}, {"pow", 3F}, {"lerp", 2F, 6F}, {"max", 1F, 2F, 9F}
+            {"r2d", 1F}
         };
         final ObjectValue library = (ObjectValue) Scope.standard().get("math");
         final Scope scope = Scope.create();
@@ -68,8 +69,8 @@ class MoLangMathTest {
             assertEquals(library(library, name, arguments), MoLangEngine.eval(scope, expression).getAsNumber(), expression);
         }
         variables.set("n", Value.of(1F));
-        assertEquals(2F, MoLangEngine.eval(scope, "v.n = 1; return math.max(1, 2, v.n = 9) * v.n;").getAsNumber(),
-                "a call does not evaluate arguments beyond its arity");
+        assertThrows(ParseException.class, () -> MoLangEngine.eval(scope, "v.n = 2; return math.max(1, 2, v.n = 9);"));
+        assertEquals(1F, variables.get("n").getAsNumber(), "an invalid call prevents the script from running");
     }
 
     @SuppressWarnings("unchecked")

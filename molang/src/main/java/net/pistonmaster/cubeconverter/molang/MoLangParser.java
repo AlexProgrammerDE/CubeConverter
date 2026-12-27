@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -57,7 +58,7 @@ public final class MoLangParser {
             Pattern.compile("(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?[fF](?![\\w.])");
     /** Operator changes are keyed by the authoring pack, independently of the client target. */
     public enum Rules {
-        LEGACY, V1_18_10, V1_18_20, MODERN;
+        LEGACY, V1_17_40, V1_18_10, V1_18_20, MODERN;
 
         public static Rules forPack(String minimumEngineVersion) {
             return forAnimationController(minimumEngineVersion, null);
@@ -70,7 +71,8 @@ public final class MoLangParser {
             if (formatVersion != null && !formatVersion.isEmpty() && version.before(20, 50)) {
                 version = Version.parse(formatVersion);
             }
-            if (version.before(18, 10)) return LEGACY;
+            if (version.before(17, 40)) return LEGACY;
+            if (version.before(18, 10)) return V1_17_40;
             if (version.before(18, 20)) return V1_18_10;
             return version.before(19, 60) ? V1_18_20 : MODERN;
         }
@@ -86,6 +88,10 @@ public final class MoLangParser {
                 if (major != 1) return major < 1;
                 return this.minor == minor ? this.patch < patch : this.minor < minor;
             }
+        }
+
+        private int conditionalMinimum() {
+            return this == LEGACY || this == V1_17_40 ? CONDITIONAL : 0;
         }
 
         int precedence(BinaryExpression.Op op) {
@@ -235,7 +241,7 @@ public final class MoLangParser {
             while (true) {
                 if (this.kind() == TokenKind.DOT) {
                     left = this.member(left);
-                } else if (this.kind() == TokenKind.LPAREN) {
+                } else if (this.kind() == TokenKind.LPAREN && this.callable(left)) {
                     this.next();
                     final List<Expression> arguments = new ArrayList<>();
                     if (this.kind() != TokenKind.RPAREN) {
@@ -251,7 +257,7 @@ public final class MoLangParser {
                     left = this.call(left, List.copyOf(arguments));
                 } else if (this.kind() == TokenKind.LBRACKET) {
                     this.next();
-                    final Expression index = this.expression(0);
+                    final Expression index = this.group();
                     this.expect(TokenKind.RBRACKET);
                     left = new ArrayAccessExpression(left, index);
                 } else if (this.kind() == TokenKind.QUES) {
@@ -264,7 +270,7 @@ public final class MoLangParser {
                         this.next();
                         left =
                                 new TernaryConditionalExpression(
-                                        left, selected, this.expression(rules == Rules.LEGACY ? CONDITIONAL : 0));
+                                        left, selected, this.expression(rules.conditionalMinimum()));
                     } else {
                         left =
                                 new BinaryExpression(
@@ -290,6 +296,12 @@ public final class MoLangParser {
                     }
                     this.next();
                     final Expression right = this.expression(precedence);
+                    switch (operation) {
+                        case ADD, SUB, MUL, DIV, LT, LTE, GT, GTE, AND, OR -> {
+                            this.requireNumeric(left);
+                            this.requireNumeric(right);
+                        }
+                    }
                     // Only a runtime divisor lost its sign before 1.19.60. Constant divisors kept it.
                     final boolean absolute = operation == BinaryExpression.Op.DIV && rules != Rules.MODERN
                             && !MoLangControlFlow.constantNumber(right, 0);
@@ -325,6 +337,10 @@ public final class MoLangParser {
         }
         final String property = this.lexer.current().value();
         this.next();
+        if (object instanceof IdentifierExpression identifier && identifier.name().equalsIgnoreCase("math")
+                && this.kind() != TokenKind.LPAREN && mathArity(property) > 0) {
+            throw this.error("Math function " + property + " requires arguments");
+        }
         return new AccessExpression(object, property);
     }
 
@@ -359,6 +375,21 @@ public final class MoLangParser {
         return value;
     }
 
+    private Expression group() throws IOException {
+        final Expression first = this.expression(0);
+        // Before 1.17.40 parentheses and brackets kept the first expression
+        // even if more followed without a separator. Statements still need one.
+        if (this.rules == Rules.LEGACY) {
+            while (true) {
+                switch (this.kind()) {
+                    case LPAREN, FLOAT, STRING, TRUE, FALSE, IDENTIFIER, BANG -> this.expression(0);
+                    default -> { return first; }
+                }
+            }
+        }
+        return first;
+    }
+
     private Expression prefix() throws IOException {
         final var token = this.lexer.current();
         this.next();
@@ -377,7 +408,7 @@ public final class MoLangParser {
             case FALSE -> FloatExpression.ZERO;
             case IDENTIFIER -> new IdentifierExpression(token.value());
             case LPAREN -> {
-                final Expression value = this.expression(0);
+                final Expression value = this.group();
                 if (this.kind() == TokenKind.SEMICOLON) {
                     // Bedrock runs a parenthesized statement list like a brace scope, for example
                     // "v.first ? (v.a = 1; v.b = 2;) : (v.a = 3;);" in The Hive's studio lights.
@@ -403,17 +434,57 @@ public final class MoLangParser {
                 this.expect(TokenKind.RBRACE);
                 yield new ExecutionScopeExpression(body);
             }
-            case SUB ->
-                new UnaryExpression(
-                        UnaryExpression.Op.ARITHMETICAL_NEGATION, this.expression(UNARY));
-            case BANG ->
-                new UnaryExpression(
-                        UnaryExpression.Op.LOGICAL_NEGATION, this.expression(UNARY));
+            case SUB, BANG -> {
+                final Expression operand = this.expression(UNARY);
+                this.requireNumeric(operand);
+                yield new UnaryExpression(token.kind() == TokenKind.SUB ? UnaryExpression.Op.ARITHMETICAL_NEGATION
+                        : UnaryExpression.Op.LOGICAL_NEGATION, operand);
+            }
             case BREAK -> new StatementExpression(StatementExpression.Op.BREAK);
             case CONTINUE -> new StatementExpression(StatementExpression.Op.CONTINUE);
             default ->
                 throw new ParseException(
                         "Expected an expression, found " + token.kind(), this.cursor(token.start()));
+        };
+    }
+
+    // Only the immediate operand carries a type at parse time. A variable,
+    // a coalesced value or the result of a conditional is resolved at runtime.
+    private void requireNumeric(final Expression expression) throws ParseException {
+        if (expression instanceof StringExpression && this.rules != Rules.LEGACY) {
+            throw this.error("A numeric operand cannot be a string literal");
+        }
+        final Expression target = expression instanceof CallExpression call ? call.function() : expression;
+        if (target instanceof AccessExpression access && access.object() instanceof IdentifierExpression root
+                && (root.name().equalsIgnoreCase("query") || root.name().equalsIgnoreCase("q"))) {
+            switch (access.property().toLowerCase(Locale.ROOT)) {
+                case "bone_aabb", "bone_orientation_matrix", "bone_orientation_trs", "bone_origin", "bone_rotation",
+                        "combine_entities", "equipped_item_is_attachable", "get_equipped_item_name", "get_name",
+                        "item_slot_to_bone_name", "owner_identifier",
+                        "spellcolor", "surface_particle_color", "surface_particle_texture_coordinate", "surface_particle_texture_size" ->
+                    throw this.error("Query " + access.property() + " does not return a number");
+            }
+        }
+    }
+
+    private static int mathArity(final String name) {
+        final MoLangMath.Numeric function = MoLangMath.function(name);
+        if (function != null) return function.arity();
+        return switch (name.toLowerCase(Locale.ROOT)) {
+            case "random", "random_integer" -> 2;
+            case "die_roll", "die_roll_integer" -> 3;
+            default -> -1; // Host extensions supply their own signatures.
+        };
+    }
+
+    private boolean callable(final Expression function) {
+        if (this.previous != TokenKind.IDENTIFIER) return false;
+        if (function instanceof IdentifierExpression) return true;
+        if (!(function instanceof AccessExpression access && access.object() instanceof IdentifierExpression root)) return false;
+        return switch (root.name().toLowerCase(Locale.ROOT)) {
+            case "v", "variable", "t", "temp", "c", "context" -> false;
+            case "math" -> !access.property().equalsIgnoreCase("pi");
+            default -> true;
         };
     }
 
@@ -427,6 +498,21 @@ public final class MoLangParser {
                 if (arguments.size() != 3 || !(arguments.get(0) instanceof AccessExpression)
                         || !(arguments.get(2) instanceof ExecutionScopeExpression)) {
                     throw this.error("A for_each requires a variable, an array and a scope");
+                }
+            }
+        } else if (function instanceof AccessExpression access && access.object() instanceof IdentifierExpression root) {
+            switch (root.name().toLowerCase(Locale.ROOT)) {
+                case "q", "query" -> {
+                    if (arguments.isEmpty()) throw this.error("A query without arguments cannot use parentheses");
+                }
+                case "math" -> {
+                    final int expected = mathArity(access.property());
+                    if (expected > 0) {
+                        if (arguments.size() != expected) {
+                            throw this.error("Math function " + access.property() + " requires " + expected + " arguments");
+                        }
+                        for (final Expression argument : arguments) this.requireNumeric(argument);
+                    }
                 }
             }
         }

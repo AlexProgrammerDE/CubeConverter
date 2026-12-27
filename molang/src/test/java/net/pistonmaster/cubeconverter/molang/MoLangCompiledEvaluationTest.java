@@ -70,7 +70,7 @@ class MoLangCompiledEvaluationTest {
         "{ v.scoped = 9; }; return v.scoped;",
         "v.zero ? { return 5; } : { v.after = 1; }; return 2;",
         "v.fn = q.answer; return v.fn;",
-        "q.missing_query(1) + q.answer()",
+        "q.missing_query(1) + q.answer(0)",
         "v.a = v.a * 1.5; v.a = v.a - 0.25; return v.a;"
     );
 
