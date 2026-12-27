@@ -300,6 +300,7 @@ function App() {
         true,
       );
       if (!active) return;
+      part.java.owner(owner.java);
       const bone = part.java.itemBone(slot, firstPerson);
       const anchors = owner.display.anchors();
       const resolved =

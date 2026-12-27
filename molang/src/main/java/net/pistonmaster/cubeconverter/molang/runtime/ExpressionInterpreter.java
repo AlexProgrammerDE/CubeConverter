@@ -67,9 +67,10 @@ public final class ExpressionInterpreter<T> implements ExpressionVisitor<Value>,
                 final Value val = a.visit(evaluator);
                 if (!(val instanceof JavaValue)) {
                     return NumberValue.zero();
-                } else {
-                    return b.visit(evaluator.createChild(((JavaValue) val).value()));
                 }
+                final JavaValue reference = (JavaValue) val;
+                if (reference.value() == null) return NumberValue.zero();
+                return b.visit(new ExpressionInterpreter<>(reference.value(), evaluator.scope, reference.variables()));
             },
             (evaluator, a, b) -> { // null coalesce
                 // only a missing value falls back, 0 counts as present
@@ -112,11 +113,17 @@ public final class ExpressionInterpreter<T> implements ExpressionVisitor<Value>,
 
     private final T entity;
     private final Scope scope;
+    private final @Nullable ObjectValue actorVariables;
     private @Nullable Object flag;
     private @Nullable Value returnValue;
 
 
     public ExpressionInterpreter(final @Nullable T entity, final @NotNull Scope scope) {
+        this(entity, scope, null);
+    }
+
+    private ExpressionInterpreter(final @Nullable T entity, final @NotNull Scope scope, final @Nullable ObjectValue actorVariables) {
+        this.actorVariables = actorVariables;
         this.entity = entity;
         this.scope = requireNonNull(scope, "scope");
     }
@@ -181,7 +188,7 @@ public final class ExpressionInterpreter<T> implements ExpressionVisitor<Value>,
     public @NotNull ExpressionInterpreter<T> createChild() {
         // Note that it will have its own returnValue, but same bindings
         // (Should we create new bindings?)
-        return new ExpressionInterpreter<>(this.entity, this.scope);
+        return new ExpressionInterpreter<>(this.entity, this.scope, this.actorVariables);
     }
 
     public @NotNull Scope bindings() {
@@ -332,7 +339,14 @@ public final class ExpressionInterpreter<T> implements ExpressionVisitor<Value>,
 
     @Override
     public @NotNull Value visitIdentifier(final @NotNull IdentifierExpression expression) {
-        return scope.get(expression.name());
+        final String name = expression.name();
+        if (this.actorVariables != null) {
+            if (name.equalsIgnoreCase("v") || name.equalsIgnoreCase("variable")) return this.actorVariables;
+            if (this.entity instanceof Scope target && (name.equalsIgnoreCase("q") || name.equalsIgnoreCase("query"))) {
+                return target.get(name);
+            }
+        }
+        return this.scope.get(name);
     }
 
     // the value of the expression, or null when it names a variable or property that doesn't exist

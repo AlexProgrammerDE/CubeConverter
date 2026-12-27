@@ -174,6 +174,10 @@ final class MoLangControlFlow {
                 final Expression equality = call(EQUAL, List.of(left, right));
                 return load(binary.op() == BinaryExpression.Op.EQ ? equality : new UnaryExpression(UnaryExpression.Op.LOGICAL_NEGATION, equality));
             }
+            if (binary.op() == BinaryExpression.Op.ARROW && variable(binary.right())) {
+                // A hidden field on a valid actor reads as zero. A missing actor still propagates to ??.
+                return load(new BinaryExpression(binary.op(), left, call(COALESCE, List.of(right, FloatExpression.ZERO))));
+            }
             return load(new BinaryExpression(binary.op(), left, right));
         } else if (expression instanceof TernaryConditionalExpression ternary) {
             return new TernaryConditionalExpression(lower(ternary.condition(), depth + 1), lower(ternary.trueExpression(), depth + 1), lower(ternary.falseExpression(), depth + 1));

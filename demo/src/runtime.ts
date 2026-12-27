@@ -17,6 +17,7 @@ export interface Model {
   select(geometry: string, pattern: string): string;
   animate(body: string): number;
   evaluate(source: string, time: number): number;
+  owner(actor: Model): void;
   setup(): string;
   equip(scripts: string): void;
   exportBlock(geometry: string): string;

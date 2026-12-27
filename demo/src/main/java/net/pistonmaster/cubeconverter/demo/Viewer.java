@@ -38,6 +38,7 @@ import net.pistonmaster.cubeconverter.molang.MoLangEngine;
 import net.pistonmaster.cubeconverter.molang.parser.ast.Expression;
 import net.pistonmaster.cubeconverter.molang.runtime.Scope;
 import net.pistonmaster.cubeconverter.molang.runtime.value.Function;
+import net.pistonmaster.cubeconverter.molang.runtime.value.JavaValue;
 import net.pistonmaster.cubeconverter.molang.runtime.value.MutableObjectBinding;
 import net.pistonmaster.cubeconverter.molang.runtime.value.Value;
 import net.pistonmaster.cubeconverter.particle.ParticleDocument;
@@ -165,6 +166,12 @@ public final class Viewer {
             if (alias.startsWith("geometry.")) alias = alias.substring(9);
             pivots = GeometryQueries.pivots(models.getOrDefault(data.resources().geometries().getOrDefault(alias, id), model));
         }
+    }
+
+    @JSExport
+    public void owner(Viewer actor) {
+        var declarations = actor.surfaces == null ? Map.<String, String>of() : actor.surfaces.entity().scripts().variables();
+        context.set("owning_entity", new JavaValue(actor.scope, declarations));
     }
 
     @JSExport
