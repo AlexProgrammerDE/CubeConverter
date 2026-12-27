@@ -252,6 +252,14 @@ public record ParticleComponents(JsonObject components) {
         return PARTICLE_LIFETIME.decode(input().objectOrEmpty("minecraft:particle_lifetime_expression"));
     }
 
+    public ParticleEvents.Emitter emitterEvents() {
+        return ParticleEvents.EMITTER.decode(input().objectOrEmpty("minecraft:emitter_lifetime_events"));
+    }
+
+    public ParticleEvents.Lifetime particleEvents() {
+        return ParticleEvents.LIFETIME.decode(input().objectOrEmpty("minecraft:particle_lifetime_events"));
+    }
+
     public LocalSpace localSpace() {
         var in = input().objectOrEmpty("minecraft:emitter_local_space");
         return new LocalSpace(in.flag("position"), in.flag("rotation"), in.flag("velocity"));
