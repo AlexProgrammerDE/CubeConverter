@@ -1,6 +1,6 @@
 import type { Pack } from "./files";
 import { Viewer } from "./runtime";
-import { parse } from "jsonc-parser";
+import { parse, type ParseError } from "jsonc-parser";
 import vanillaIndex from "./vanilla.json" with { type: "json" };
 
 const { index, revision } = vanillaIndex;
@@ -64,20 +64,38 @@ for (const key of ["move", "baby"])
     "controller.animation.polarbear." + key,
     "a3b394c507a6b11a3c6f61552e778ff5c4b89fd2/resource_pack/animation_controllers/polar_bear.animation_controllers.json",
   );
+
+async function download(url: string): Promise<Document> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(8000),
+        referrerPolicy: "no-referrer",
+      });
+      if (response.ok) {
+        const errors: ParseError[] = [];
+        const doc = parse(await response.text(), errors, { allowTrailingComma: true });
+        if (!errors.length && doc && typeof doc === "object" && !Array.isArray(doc)) return doc;
+      } else if (response.status < 500 && ![408, 429].includes(response.status)) {
+        break;
+      }
+    } catch {
+      // A connection can fail while reading the body as well as before the headers.
+    }
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw Error("Could not load inherited resource");
+}
+
 const cache = new Map<string, Promise<Document>>();
 function vanilla(path: string) {
   const url = "https://raw.githubusercontent.com/Mojang/bedrock-samples/" + path;
   let request = cache.get(url);
   if (!request) {
-    request = fetch(url, { signal: AbortSignal.timeout(8000), referrerPolicy: "no-referrer" })
-      .then(async (response) => {
-        if (!response.ok) throw Error(response.statusText);
-        return parse(await response.text(), [], { allowTrailingComma: true }) as Document;
-      })
-      .catch(() => {
-        cache.delete(url);
-        return {};
-      });
+    request = download(url).catch(() => {
+      cache.delete(url);
+      return {};
+    });
     cache.set(url, request);
   }
   return request;

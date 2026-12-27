@@ -245,6 +245,45 @@ test("social previews and search metadata work without JavaScript", async ({ bro
   }
 });
 
+test("entity playback recovers from interrupted vanilla resource downloads", async ({ page }) => {
+  let controllers = 0;
+  let clips = 0;
+  await page.route("https://raw.githubusercontent.com/Mojang/bedrock-samples/**", (route) => {
+    const path = route.request().url();
+    if (path.endsWith("/sheep.animation_controllers.json")) {
+      if (++controllers === 1) return route.fulfill({ status: 503 });
+      return route.fulfill({
+        json: {
+          animation_controllers: {
+            "controller.animation.sheep.move": { states: { default: { animations: ["walk"] } } },
+          },
+        },
+      });
+    }
+    if (path.endsWith("/look_at_target.animation.json")) {
+      if (++clips === 1) return route.fulfill({ body: '{"animations": {' });
+      return route.fulfill({
+        json: { animations: { "animation.common.look_at_target": { loop: true } } },
+      });
+    }
+    return route.fulfill({
+      json: {
+        render_controllers: {
+          "controller.render.sheep": {
+            geometry: "Geometry.default",
+            materials: [{ "*": "Material.default" }],
+            textures: ["Texture.default"],
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/?example=sheepomelon");
+  const state = page.getByLabel("Controller state");
+  await expect(state).toContainText("move / default");
+  await expect(state).not.toContainText("Missing:");
+});
+
 test("preview and export the seven third-party packs", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
