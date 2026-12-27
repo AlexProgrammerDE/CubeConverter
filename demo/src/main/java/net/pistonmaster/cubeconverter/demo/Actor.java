@@ -133,10 +133,14 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
         started = true;
         viewer.setupEquipment();
         viewer.runScript(scripts.preAnimation());
-        for (var root : roots) root.play(1, pose);
+        // Scale expressions share actor variables. Bedrock visits the axes in Z, Y, X order.
         var scale = scripts.scale();
-        pose.scale(engine.evaluate(scale.scale()), engine.evaluate(scale.scaleX()),
-                engine.evaluate(scale.scaleY()), engine.evaluate(scale.scaleZ()));
+        float uniform = engine.evaluate(scale.scale());
+        float z = engine.evaluate(scale.scaleZ());
+        float y = engine.evaluate(scale.scaleY());
+        float x = engine.evaluate(scale.scaleX());
+        pose.scale(uniform, x, y, z);
+        for (var root : roots) root.play(1, pose);
     }
 
     private void bind(Layer layer) {
