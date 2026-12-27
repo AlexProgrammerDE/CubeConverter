@@ -135,16 +135,8 @@ public final class ExpressionInterpreter<T> implements ExpressionVisitor<Value>,
         ));
     }
 
-    // two strings compare by their text, like in Bedrock, anything else compares as numbers
     private static Evaluator equality(final boolean equal) {
-        return (evaluator, a, b) -> {
-            final Value left = a.visit(evaluator);
-            final Value right = b.visit(evaluator);
-            final boolean same = left instanceof StringValue leftString && right instanceof StringValue rightString
-                    ? leftString.value().equals(rightString.value())
-                    : left.getAsNumber() == right.getAsNumber();
-            return Value.of(same == equal);
-        };
+        return (evaluator, a, b) -> Value.of(Value.equal(a.visit(evaluator), b.visit(evaluator)) == equal);
     }
 
     private static Evaluator arithmetic(ArithmeticOperator op) {

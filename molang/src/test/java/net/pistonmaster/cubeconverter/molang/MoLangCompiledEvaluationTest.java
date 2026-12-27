@@ -171,6 +171,32 @@ class MoLangCompiledEvaluationTest {
         assertEquals(6, members.get("speed").getAsNumber());
     }
 
+    @Test
+    void numericReadsOfStoredStringsUseBedrocksBinary32Payload() throws Exception {
+        for (final var entry : Map.of("abc", 0x6bafadcb, "hello", 0xbdbdd4c7, "😀", 0x3c90765a, "", 0).entrySet()) {
+            final var program = MoLangEngine.parse("v.name='" + entry.getKey() + "';return v.name+v.zero;");
+            for (final var expressions : List.of(program, new ArrayList<>(program))) {
+                final var scope = Scope.standard();
+                MoLangEngine.eval(scope, "v.zero=0;");
+                final float number = MoLangEngine.createReusableEvaluation(scope).number(expressions);
+                assertEquals(entry.getValue().intValue(), Float.floatToRawIntBits(number), entry.getKey());
+            }
+        }
+    }
+
+    @Test
+    void equalityUsesTheEmbeddedOperandOrTheSecondRuntimeValuesType() throws Exception {
+        final String setup = "v.s='abc';v.n=11513291*math.pow(2,65);";
+        for (final String condition : List.of("v.s==v.n", "v.n!=v.s", "'abc'!=v.n", "v.n!='abc'",
+                "v.s==11513291*math.pow(2,65)", "11513291*math.pow(2,65)==v.s",
+                "v.s/1!='abc'", "''==0", "0==''", "'0'!=0")) {
+            final var program = MoLangEngine.parse(setup + "return " + condition + ";");
+            for (final var expressions : List.of(program, new ArrayList<>(program))) {
+                assertEquals(1F, MoLangEngine.eval(Scope.standard(), expressions).getAsNumber(), condition);
+            }
+        }
+    }
+
     private static Map<String, String> variables(final Scope scope) {
         final Map<String, String> result = new TreeMap<>();
         if (scope.get("variable") instanceof MutableObjectBinding variables) {

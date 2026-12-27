@@ -168,8 +168,16 @@ final class MoLangControlFlow {
                 terms.add(cursor);
                 return logical(binary.op(), terms, 0, terms.size(), depth + 1);
             }
-            final Expression left = constantNumber(binary.left(), depth + 1) ? quiet(binary.left()) : lower(binary.left(), depth + 1);
-            final Expression right = constantNumber(binary.right(), depth + 1) ? quiet(binary.right()) : lower(binary.right(), depth + 1);
+            final boolean numericLeft = constantNumber(binary.left(), depth + 1);
+            final boolean numericRight = constantNumber(binary.right(), depth + 1);
+            final Expression a = numericLeft ? quiet(binary.left()) : lower(binary.left(), depth + 1);
+            final Expression b = numericRight ? quiet(binary.right()) : lower(binary.right(), depth + 1);
+            // Bedrock embeds a numeric constant in preference to a string. Otherwise,
+            // a literal on the left selects the comparison just like a literal on the right.
+            final boolean reverse = (binary.op() == BinaryExpression.Op.EQ || binary.op() == BinaryExpression.Op.NEQ)
+                    && (numericLeft || binary.left() instanceof StringExpression && !numericRight);
+            final Expression left = reverse ? b : a;
+            final Expression right = reverse ? a : b;
             if (binary.op() == BinaryExpression.Op.EQ || binary.op() == BinaryExpression.Op.NEQ) {
                 final Expression equality = call(EQUAL, List.of(left, right));
                 return load(binary.op() == BinaryExpression.Op.EQ ? equality : new UnaryExpression(UnaryExpression.Op.LOGICAL_NEGATION, equality));
@@ -587,9 +595,7 @@ final class MoLangControlFlow {
     }
 
     private static boolean equal(final Value first, final Value second) {
-        return first != null && second != null && (first.isString() || second.isString()
-            ? first.isString() && second.isString() && first.getAsString().equals(second.getAsString())
-            : first.getAsNumber() == second.getAsNumber());
+        return Value.equal(first, second);
     }
 
     // Entry points of the generated classes for the result slot, flow signals and loops.
@@ -1020,8 +1026,7 @@ final class MoLangControlFlow {
                         } else {
                             final Value first = left.eval(frame);
                             final Value second = right.eval(frame);
-                            same = first instanceof StringValue firstString && second instanceof StringValue secondString
-                                ? firstString.value().equals(secondString.value()) : first.getAsNumber() == second.getAsNumber();
+                            same = equal(first, second);
                         }
                         return same == equal ? 1F : 0F;
                     }

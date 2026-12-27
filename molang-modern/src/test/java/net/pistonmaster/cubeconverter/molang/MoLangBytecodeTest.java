@@ -69,6 +69,8 @@ class MoLangBytecodeTest {
         "array.numbers[q.answer(1, 1)] + array.numbers[-3] + array.numbers[17]",
         "q.answer(4, 5) * q.flag + q.name.length",
         "q.name == 'steve' ? 1 : 0; return 'abc' == 'abc';",
+        "v.s = 'abc'; v.n = 11513291 * math.pow(2, 65); return (v.s == v.n) && (v.n != v.s);",
+        "v.s = 'hello'; return v.s + v.zero;",
         "v.text = 'abc'; return v.text != 'abd';",
         "v.s == 'x' || v.s == 3",
         "math.sin(90) + math.clamp(v.a, 0, 3) + math.pi",

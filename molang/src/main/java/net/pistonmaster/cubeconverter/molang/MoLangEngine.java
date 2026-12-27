@@ -295,10 +295,7 @@ public final class MoLangEngine {
             functions.put(MoLangControlFlow.EQUAL, ObjectProperty.property((Function<Object>) (context, arguments) -> {
                 final Value left = arguments.next().eval();
                 final Value right = arguments.next().eval();
-                final boolean equal = left != null && right != null && (left.isString() || right.isString()
-                    ? left.isString() && right.isString() && left.getAsString().equals(right.getAsString())
-                    : left.getAsNumber() == right.getAsNumber());
-                return Value.of(equal);
+                return Value.of(Value.equal(left, right));
             }, false));
             this.scope = new Layer(scope, functions);
         }
