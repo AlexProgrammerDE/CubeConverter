@@ -740,7 +740,7 @@ public final class PackResources {
         var parents = new LinkedHashMap<String, Model>();
         var sources = new ArrayList<Model>();
         scan("models/", file -> {
-            var geometry = new GeometryCatalog.Document(file::text);
+            var geometry = new GeometryCatalog.Document(file::text, target);
             var document = geometry.read();
             var origin = source(file, document);
             for (var pointer : GeometrySource.discover(document)) {

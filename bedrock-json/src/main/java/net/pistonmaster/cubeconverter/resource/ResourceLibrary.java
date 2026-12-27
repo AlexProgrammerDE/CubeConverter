@@ -103,7 +103,7 @@ public final class ResourceLibrary {
     }
 
     public ResourceLibrary(List<Pack> packs, List<ResourceSchema<?>> additional) {
-        for (var file : ResourceStack.visible(packs)) {
+        for (var file : ResourceStack.visible(packs, document -> GeometryDocument.candidate(document, null))) {
             index(new Definition(file.pack(), file.path(), file.value()), additional);
         }
     }
@@ -115,7 +115,9 @@ public final class ResourceLibrary {
         var actors = resolveActors(input.actors(), targetVersion);
         var selected = new LinkedHashMap<Key, Selected>();
         for (int i = 0; i < input.files().size(); i++) {
-            var root = new JsonInput(input.files().get(i), "$.files[" + i + "]");
+            var document = GeometryDocument.candidate(input.files().get(i), targetVersion);
+            if (document == null) continue;
+            var root = new JsonInput(document, "$.files[" + i + "]");
             for (var section : SECTIONS) section.read(root, (kind, id, value) ->
                     selected.put(new Key(kind, id), new Selected(value, root)));
         }

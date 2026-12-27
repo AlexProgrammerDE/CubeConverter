@@ -870,7 +870,7 @@ test("equipped geometry follows the slot binding and shared atlas composition ex
   });
   const files = zipSync({
     "models.json": json({
-      format_version: "1.12.0",
+      format_version: "1.16.0",
       "minecraft:geometry": [
         {
           description: { identifier: "geometry.owner", texture_width: 16, texture_height: 16 },

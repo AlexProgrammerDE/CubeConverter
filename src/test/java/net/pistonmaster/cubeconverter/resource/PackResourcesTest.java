@@ -19,6 +19,7 @@ package net.pistonmaster.cubeconverter.resource;
 
 import com.google.gson.JsonObject;
 import net.pistonmaster.cubeconverter.animation.ActorScripts;
+import net.pistonmaster.cubeconverter.converter.ItemExportOptions;
 import net.pistonmaster.cubeconverter.data.bedrock.BedrockActorData;
 import net.pistonmaster.cubeconverter.particle.ParticleDefinition;
 import net.pistonmaster.cubeconverter.codec.JsonCodecs;
@@ -169,6 +170,312 @@ class PackResourcesTest {
         assertEquals("textures/icon", packs.terrainTextures().get("icon").path(0));
         assertFalse(packs.itemTextures().containsKey("broken"));
         assertTrue(problems.stream().anyMatch(problem -> problem.cause().getMessage().contains("tool.quad")));
+    }
+
+    @Test
+    void malformedObjectLocatorsDoNotReplaceWorkingGeometry() {
+        var lower = PackFiles.of(Map.of("models/entity/base.json", bytes("""
+                {"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                  "bones":[{"name":"body","locators":{"hat":[0,8,0]}}]}]}
+                """)));
+        var upper = PackFiles.of(Map.of("models/entity/override.json", bytes("""
+                {"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                  "bones":[{"name":"body","locators":{"hat":{"offset":[0,2,0]}}}]}]}
+                """)));
+        var model = resources(lower, upper).entityModel("geometry.actor");
+        assertEquals(8, model.bones().get(0).getGeometry().locators().get("hat").offset().getY());
+        assertTrue(problems.stream().anyMatch(problem -> problem.cause().getMessage().contains("hat.rotation")));
+        var original = new GeometryCatalog(null, List.of(lower));
+        assertTrue(new GeometryCatalog(original, List.of(upper)).shares("geometry.actor", original));
+    }
+
+    @Test
+    void aMalformedRawFileLeavesUnrelatedGeometryAndLowerDefinitionsAvailable() {
+        var base = new GeometryCatalog(null, List.of(PackFiles.of(Map.of(
+                "models/base.json", bytes("{\"geometry.base\":{}}")))));
+        for (String invalid : List.of("{", "null", "[]", "{\"minecraft:geometry\":[{}]}")) {
+            var top = new GeometryCatalog(base, List.of(PackFiles.of(Map.of(
+                    "models/base.json", bytes(invalid), "models/other.json", bytes("{\"geometry.other\":{}}")))));
+            assertTrue(top.shares("geometry.base", base));
+            assertNotNull(top.model("geometry.other"));
+        }
+    }
+
+    @Test
+    void geometryChecksUseTheDeclaringFilesSchemaBeforeAnyModelIsPublished() {
+        var file = """
+                {"format_version":"%s","minecraft:geometry":[{"description":{"identifier":"geometry.actor"}},
+                  {"description":{"identifier":"geometry.other"},"bones":[{"name":"arm",%s}]}]}
+                """;
+        var flags = "\"reset\":true";
+        var mesh = "\"texture_meshes\":[{\"texture\":\"icon\",\"scale\":2}]";
+        var turn = "\"cubes\":[{\"uv\":{\"south\":{\"uv\":[0,0],\"uv_rotation\":90}}}]";
+        for (String change : List.of(flags, mesh, turn, "\"debug\":1")) {
+            var old = resources(PackFiles.of(Map.of("models/actor.json", bytes(file.formatted("1.19.29", change)))));
+            assertNotNull(old.model("geometry.actor"));
+            var strict = resources(PackFiles.of(Map.of("models/actor.json", bytes(file.formatted("1.19.30", change)))));
+            assertNull(strict.model("geometry.actor"));
+            assertNull(strict.model("geometry.other"));
+        }
+        var rotated = resources(PackFiles.of(Map.of("models/actor.json", bytes(file.formatted("1.21.0", turn)))));
+        assertNotNull(rotated.model("geometry.other"));
+    }
+
+    @Test
+    void faceRotationIsIgnoredThenRejectedUntilFormat121() {
+        var file = """
+                {"format_version":"%s","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                 "bones":[{"name":"arm","cubes":[{"size":[2,2,2],
+                  "uv":{"north":{"uv":[0,0],"uv_rotation":90}}}]}]}]}
+                """;
+        for (String version : List.of("1.12.0", "1.19.29", "1.19.30", "1.21.0")) {
+            var pack = resources(PackFiles.of(Map.of("models/item.json", bytes(file.formatted(version)))));
+            if (version.equals("1.19.30")) {
+                assertNull(pack.model("geometry.actor"));
+                continue;
+            }
+            var item = pack.model("geometry.actor").toJavaItemModel("item", ItemExportOptions.MODERN);
+            var north = item.toJson().getAsJsonArray("elements").get(0).getAsJsonObject()
+                    .getAsJsonObject("faces").getAsJsonObject("north");
+            assertEquals(version.equals("1.21.0") ? 90 : 0, north.has("rotation") ? north.get("rotation").getAsInt() : 0);
+        }
+    }
+
+    @Test
+    void invalidTextureMeshShorthandDoesNotMaskTheLowerModel() {
+        var lower = PackFiles.of(Map.of("models/item.json", bytes("""
+                {"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.item"},
+                 "bones":[{"name":"lower"}]}]}
+                """)));
+        var replacement = """
+                {"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.item"},
+                 "bones":[{"name":"upper","texture_meshes":%s}]}]}
+                """;
+        for (String mesh : List.of("[]", "[\"icon\"]", "[{}]", "[{\"texture\":\"icon\",\"position\":[0,0]}]")) {
+            var upper = PackFiles.of(Map.of("models/other.json", bytes(replacement.formatted(mesh))));
+            assertEquals("lower", resources(lower, upper).model("geometry.item").bones().get(0).getName());
+        }
+    }
+
+    @Test
+    void outOfRangeFloatsRejectTheWholeModelFileBeforeLayering() {
+        var file = """
+                {"format_version":"%s","minecraft:geometry":[{"description":{"identifier":"geometry.actor"}},
+                 {"description":{"identifier":"geometry.other"},"bones":[{"name":"arm",%s}]}]}
+                """;
+        for (String version : List.of("1.12.0", "1.21.0")) {
+            for (String values : List.of("\"pivot\":[1e100,0,0]", "\"inflate\":-1e100")) {
+                var pack = PackFiles.of(Map.of("models/item.json", bytes(file.formatted(version, values))));
+                assertNull(resources(pack).model("geometry.actor"), version + " " + values);
+            }
+        }
+    }
+
+    @Test
+    void aDisabledDebugBoneRejectsSiblingModelsInTheSameFile() {
+        var file = """
+                {"format_version":"%s","minecraft:geometry":[{"description":{"identifier":"geometry.actor"}},
+                  {"description":{"identifier":"geometry.other"},"bones":[{"name":"arm","debug":%s}]}]}
+                """;
+        for (String version : List.of("1.12.0", "1.21.0")) {
+            var disabled = resources(PackFiles.of(Map.of("models/item.json", bytes(file.formatted(version, false)))));
+            assertNull(disabled.model("geometry.actor"));
+            var enabled = resources(PackFiles.of(Map.of("models/item.json", bytes(file.formatted(version, true)))));
+            assertNotNull(enabled.model("geometry.actor"));
+        }
+    }
+
+    @Test
+    void modernFilesIgnoreLegacyBoneVisibilityUntilUnknownFieldsBecomeErrors() {
+        var file = """
+                {"format_version":"%s","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                 "bones":[{"name":"arm","neverRender":true,"reset":true,
+                  "cubes":[{"origin":[0,0,0],"size":[2,2,2],"uv":[0,0]}]}]}]}
+                """;
+        for (String version : List.of("1.12.0", "1.19.29")) {
+            var pack = resources(PackFiles.of(Map.of("models/item.json", bytes(file.formatted(version)))));
+            var model = pack.model("geometry.actor");
+            assertFalse(model.bones().get(0).getGeometry().neverRender());
+            assertFalse(model.bones().get(0).getGeometry().reset());
+            assertEquals(1, model.toJavaItemModel("item", ItemExportOptions.MODERN).toJson().getAsJsonArray("elements").size());
+        }
+        var strict = resources(PackFiles.of(Map.of("models/item.json", bytes(file.formatted("1.19.30")))));
+        assertNull(strict.model("geometry.actor"));
+    }
+
+    @Test
+    void modernBonesSkipLegacyBindPosesAndReadBindingsFromFormat116() {
+        var file = """
+                {"format_version":"%s","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                 "bones":[{"name":"arm","bind_pose_rotation":[45,0,0],"binding":"'head'",
+                  "cubes":[{"size":[2,2,2],"uv":[0,0]}]}]}]}
+                """;
+        for (String version : List.of("1.12.0", "1.14.0", "1.16.0")) {
+            var pack = resources(PackFiles.of(Map.of("models/item.json", bytes(file.formatted(version)))));
+            var bone = pack.model("geometry.actor").bones().get(0);
+            assertEquals(0, bone.getCubes().get(0).getRotation().getX());
+            assertEquals(version.equals("1.16.0") ? "'head'" : null, bone.getGeometry().binding());
+        }
+    }
+
+    @Test
+    void unrecognizedParentValuesLeaveOlderModelsAtTheRoot() {
+        var file = """
+                {"format_version":"%s","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                 "bones":[{"name":"body","parent":{}},{"name":"arm","parent":2},{"name":"head","parent":true}]}]}
+                """;
+        var pack = resources(PackFiles.of(Map.of("models/item.json", bytes(file.formatted("1.12.0")))));
+        var bones = pack.model("geometry.actor").bones();
+        assertEquals("", bones.get(0).getParent());
+        assertEquals("", bones.get(1).getParent());
+        assertEquals("true", bones.get(2).getParent());
+        var strict = resources(PackFiles.of(Map.of("models/item.json", bytes(file.formatted("1.19.30")))));
+        assertNull(strict.model("geometry.actor"));
+    }
+
+    @Test
+    void aSelfParentDoesNotBreakExportOfAVersionedPackModel() {
+        var file = """
+                {"format_version":"1.21.0","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                 "bones":[{"name":"Body","parent":"body","cubes":[{"size":[2,2,2],"uv":[0,0]}]}]}]}
+                """;
+        var pack = resources(PackFiles.of(Map.of("models/item.json", bytes(file))));
+        assertDoesNotThrow(() -> pack.model("geometry.actor").toJavaMultiItemModel("item"));
+    }
+
+    @Test
+    void modernGeometryAcceptsNumericFlagsAndSkipsNullShapes() {
+        var pack = PackFiles.of(Map.of("models/actor.json", bytes("""
+                {"format_version":"1.21.0","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                 "bones":[{"name":"arm","pivot":[true,false,true],"locators":null,"cubes":[null,
+                   {"size":[1,2,3],"uv":[true,false],"inflate":true}]}]}]}
+                """)));
+        var bone = resources(pack).model("geometry.actor").bones().get(0);
+        assertArrayEquals(new float[]{1, 0, 1}, bone.getPivot().toArray());
+        assertEquals(1, bone.getCubes().size());
+        var cube = bone.getCubes().get(0);
+        assertEquals(1, cube.getInflate());
+        assertEquals(1, cube.getUvMap().boxOrigin().getX());
+    }
+
+    @Test
+    void fractionalTextureSizesUseWholePixelsWithoutDroppingTheFile() {
+        var file = """
+                {"format_version":"1.21.0","minecraft:geometry":[{"description":{"identifier":"geometry.actor",
+                 "texture_width":64.8,"texture_height":32.25}},{"description":{"identifier":"geometry.other"}}]}
+                """;
+        var pack = resources(PackFiles.of(Map.of("models/actor.json", bytes(file))));
+        assertNotNull(pack.model("geometry.other"));
+        var model = pack.model("geometry.actor");
+        assertEquals(64, model.textureSize().getX());
+        assertEquals(32, model.textureSize().getY());
+    }
+
+    @Test
+    void geometryVersionsUseTheTargetEngineAndKeepTheirSchemaOnExport() {
+        var file = """
+                {%s"minecraft:geometry":[{"description":{"identifier":"geometry.actor"}}]}
+                """;
+        for (String invalid : List.of("", "\"format_version\":\"1.11.0\",", "\"format_version\":\"1.21.1\",",
+                "\"format_version\":\"1.12.0-beta.1\",", "\"format_version\":[1,21,0],")) {
+            var pack = PackFiles.of(Map.of("models/actor.json", bytes(file.formatted(invalid))));
+            assertNull(resources(pack).model("geometry.actor"));
+        }
+        for (String version : List.of("1.12", "1.12.0+build.1", "1.12.0+" + "a.".repeat(4096) + "b")) {
+            var input = file.formatted("\"format_version\":\"" + version + "\",");
+            var model = resources(PackFiles.of(Map.of("models/actor.json", bytes(input)))).model("geometry.actor");
+            assertEquals("1.12.0", model.toJson().get("format_version").getAsString());
+        }
+    }
+
+    @Test
+    void prereleaseGeometryDoesNotEnableTheNextStableFormat() {
+        var file = """
+                {"format_version":"%s","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                 "item_display_transforms":{"gui":{"fit_to_frame":true}}}]}
+                """;
+        for (String invalid : List.of("1.21.0-beta.1", "1.21.0-01", "1.21+build")) {
+            var pack = PackFiles.of(Map.of("models/actor.json", bytes(file.formatted(invalid))));
+            assertNull(resources(pack).model("geometry.actor"));
+        }
+        var stable = PackFiles.of(Map.of("models/actor.json", bytes(file.formatted("1.21.0+build.2"))));
+        assertNotNull(resources(stable).model("geometry.actor"));
+    }
+
+    @Test
+    void malformedPolygonBuffersCannotSuppressAnotherModel() {
+        var lower = PackFiles.of(Map.of("models/base.json", bytes("""
+                {"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.item"},
+                 "bones":[{"name":"lower"}]}]}
+                """)));
+        var file = """
+                {"format_version":"1.21.0","minecraft:geometry":[{"description":{"identifier":"geometry.item"}},
+                 {"description":{"identifier":"geometry.mesh"},"bones":[{"name":"body","poly_mesh":%s}]}]}
+                """;
+        for (String mesh : List.of("{\"polys\":[[0,1,2]]}", "{\"polys\":[[[0,0,0],[1,1,1]]]}",
+                "{\"polys\":\"tri_list\",\"positions\":[[0,1]]}", "{\"polys\":\"quad_list\",\"uvs\":[[0,0,1]]}")) {
+            var upper = PackFiles.of(Map.of("models/poly.json", bytes(file.formatted(mesh))));
+            assertEquals("lower", resources(lower, upper).model("geometry.item").bones().get(0).getName());
+        }
+    }
+
+    @Test
+    void shelfDisplayRequiresFormat12640AndEmptyContextsAreSkipped() {
+        var file = """
+                {"format_version":"%s","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                 "item_display_transforms":{"gui":null,"shelf":{"translation":[0,3,0]}}}]}
+                """;
+        var old = PackFiles.of(Map.of("models/actor.json", bytes(file.formatted("1.26.39"))));
+        var current = PackFiles.of(Map.of("models/actor.json", bytes(file.formatted("1.26.40"))));
+        var oldPack = new PackResources(List.of(new PackResources.Layer("old", old)), "1.26.70", problems::add);
+        assertNull(oldPack.model("geometry.actor"));
+        var newPack = new PackResources(List.of(new PackResources.Layer("test", current)), "1.26.70", problems::add);
+        var model = newPack.model("geometry.actor");
+        assertEquals(3, model.itemDisplayTransforms().get("shelf").translation().getY());
+        assertFalse(model.itemDisplayTransforms().containsKey("gui"));
+    }
+
+    @Test
+    void invalidGeometryNamesAlsoRejectEarlierSiblings() {
+        var document = """
+                {"format_version":"1.21.0","minecraft:geometry":[
+                    {"description":{"identifier":"geometry.valid"}},
+                    {"description":{"identifier":"%s"}}]}
+                """;
+        for (String name : List.of("bad", "geometry.", "geometry.bad name")) {
+            var pack = PackFiles.of(Map.of("models/file.json", bytes(document.formatted(name))));
+            assertNull(resources(pack).model("geometry.valid"));
+        }
+    }
+
+    @Test
+    void namespacedGeometryRequiresTheMinecraftPrefixAndFormat11930() {
+        var document = """
+                {"format_version":"%s","minecraft:geometry":[{"description":{"identifier":"%s"}}]}
+                """;
+        String name = "minecraft:geometry.wing/left+1";
+        for (String file : List.of(document.formatted("1.12.0", name),
+                document.formatted("1.19.30", "demo:geometry.wing"))) {
+            assertTrue(resources(PackFiles.of(Map.of("models/wing.json", bytes(file)))).models().isEmpty());
+        }
+        var file = document.formatted("1.19.30", name);
+        assertNotNull(resources(PackFiles.of(Map.of("models/wing.json", bytes(file)))).model(name));
+    }
+
+    @Test
+    void legacyGeometryConvertsFlagsWithoutOverridingAnInheritedMirror() {
+        var file = """
+                {"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.actor"},
+                 "bones":[{"name":"arm","mirror":true,"render_group_id":2.5,"cubes":[{"mirror":0}],
+                   "texture_meshes":[{"texture":"item","use_pixel_depth":0}],
+                   "locators":{"tip":{"offset":[0,0,0],"rotation":[0,0,0],"ignore_inherited_scale":1}}}]}]}
+                """;
+        var bone = resources(PackFiles.of(Map.of("models/actor.json", bytes(file))))
+                .model("geometry.actor").bones().get(0);
+        assertTrue(bone.getCubes().get(0).isMirror());
+        assertEquals(2, bone.getGeometry().renderGroupId());
+        assertFalse(bone.getGeometry().textureMeshes().get(0).usePixelDepth());
+        assertTrue(bone.getGeometry().locators().get("tip").ignoreInheritedScale());
     }
 
     @Test
