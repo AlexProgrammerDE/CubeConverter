@@ -23,6 +23,7 @@ import net.pistonmaster.cubeconverter.converter.ItemExporter;
 import net.pistonmaster.cubeconverter.converter.TextureMeshExporter;
 import net.pistonmaster.cubeconverter.data.bedrock.BedrockActorData;
 import net.pistonmaster.cubeconverter.data.bedrock.BedrockEntityOptions;
+import net.pistonmaster.cubeconverter.data.bedrock.controller.RenderBoneOrder;
 import net.pistonmaster.cubeconverter.geometry.ModelFit;
 import net.pistonmaster.cubeconverter.geometry.PoseTransforms;
 import net.pistonmaster.cubeconverter.model.element.Bone;
@@ -100,11 +101,13 @@ public final class Viewer {
     private Actor actor;
     private List<String> parentSetup = List.of();
     private List<String> equippedSetup = List.of();
+    private String equippedSlot = "";
     private final Set<String> legacy = new HashSet<>();
     private float previous;
     private float distance;
     private MutableObjectBinding variables = new MutableObjectBinding();
     private final Map<String, BedrockGeometryModel> models = new LinkedHashMap<>();
+    private final Map<String, RenderBoneOrder> orders = new HashMap<>();
     private BedrockGeometryModel selected;
     private Surfaces surfaces;
     private final List<Effect> effects = new ArrayList<>();
@@ -143,12 +146,15 @@ public final class Viewer {
     public void variant(String document, int index) {
         selected = read(document, index);
         models.put(selected.identifier(), selected);
+        orders.remove(selected.identifier());
         resolveQueryableGeometry();
     }
 
-    List<String> boneNames(String id) {
-        var geometry = models.get(id);
-        return geometry == null ? List.of() : geometry.bones().stream().map(Bone::getName).toList();
+    RenderBoneOrder boneOrder(String id) {
+        return orders.computeIfAbsent(id, key -> {
+            var geometry = models.get(key);
+            return RenderBoneOrder.of(geometry == null ? List.of() : geometry.bones());
+        });
     }
 
     void surfaces(BedrockActorData data, Actor.Resources resources) {
@@ -184,8 +190,9 @@ public final class Viewer {
     }
 
     @JSExport
-    public void equip(String scripts) {
+    public void equip(String scripts, String slot) {
         var values = JsonCodecs.TEXT.list().decode(JsonParser.parseString(scripts));
+        equippedSlot = slot;
         if (!values.equals(equippedSetup)) {
             equippedSetup = List.copyOf(values);
             previous = Float.POSITIVE_INFINITY;
@@ -235,6 +242,7 @@ public final class Viewer {
         selected = ModelComposition.attach(selected, part, prefix, parent);
         parts++;
         models.put(selected.identifier(), selected);
+        orders.remove(selected.identifier());
         boneQueries.select(selected);
         resolveQueryableGeometry();
     }
@@ -599,12 +607,7 @@ public final class Viewer {
         }
         var pose = new Pose();
         if (actor != null) {
-            try {
-                actor.advance(delta, pose);
-            } catch (RuntimeException failure) {
-                actor.reset();
-                throw failure;
-            }
+            actor.advance(delta, pose);
         } else {
             setupEquipment();
             if (player != null) player.play(delta, 1, pose);
@@ -651,6 +654,12 @@ public final class Viewer {
     final class Pose {
         private final Map<Bone, BonePose> bones = new IdentityHashMap<>();
         private final Vector3f rootScale = new Vector3f(1);
+        private List<Surfaces.Layer> layers;
+
+        void animate(Runnable sample) {
+            if (following && surfaces != null && surfaces.available()) layers = surfaces.evaluate(sample);
+            else sample.run();
+        }
 
         Pose() {
             for (var geometry : models.values()) {
@@ -732,11 +741,13 @@ public final class Viewer {
                 locators.put(geometry.identifier(), points);
                 poses.put(geometry.identifier(), matrices);
             }
-            return new Frame(poses, locators, following && surfaces != null && surfaces.available() ? surfaces.evaluate() : null,
+            boolean mainHand = "slot.weapon.mainhand".equals(equippedSlot);
+            boolean held = mainHand || "slot.weapon.offhand".equals(equippedSlot);
+            return new Frame(poses, locators, layers,
                     List.copyOf(effects), status(), player != null && player.finished && !repeat,
-                    hideHeldItems != null && !hideHeldItems.isBlank() && number(hideHeldItems) != 0,
+                    held && hideHeldItems != null && !hideHeldItems.isBlank() && number(hideHeldItems) != 0,
                     number("q.is_hurt") != 0, number("q.is_on_fire") != 0, activeItem(),
-                    options.heldItemScale(Viewer.this::number));
+                    mainHand ? options.heldItemScale(Viewer.this::number) : 1);
         }
     }
 

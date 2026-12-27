@@ -51,6 +51,20 @@ class RenderEvaluationTest {
         assertEquals(List.of("Texture.skin"), result.textures());
     }
 
+    @Test void aHostCanSupplyNumericTextureArrayEntriesToTheUvCallback() {
+        var controller = BedrockControllerParser.parse("""
+                {"render_controllers":{"controller.render.test":{"geometry":"Geometry.body",
+                  "arrays":{"textures":{"Array.values":["0.5"]}},
+                  "textures":["Texture.skin"],"uv_anim":{"offset":["Array.values[0]",0]}}}}
+                """).get(0);
+        var arrays = new HashMap<String, String[]>();
+        var result = RenderEvaluation.evaluate(controller, source -> source, values -> {
+            arrays.clear();
+            arrays.putAll(values);
+        }, source -> Float.parseFloat(source.equals("Array.values[0]") ? arrays.get("values")[0] : source));
+        assertEquals(.5F, result.offsetU());
+    }
+
     @Test void boundsExpansionOfRepeatedReferences() {
         var document = new JsonObject();
         var arrays = new JsonObject();

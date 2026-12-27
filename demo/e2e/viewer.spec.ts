@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, zipSync, unzipSync } from "fflate";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { Viewer } from "../src/runtime";
 import { prepare } from "../src/preview";
@@ -857,9 +857,7 @@ test("polygon-only packs respect depth, custom blending and actor tints", async 
   await expect.poll(async () => (await canvas.screenshot()).equals(hidden)).toBe(true);
 });
 
-test("equipped geometry follows the slot binding and shared atlas composition exports both parts", async ({
-  page,
-}) => {
+async function openEquippedTool(page: Page, heldItemScale = "v.size") {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?example=pip");
   const json = (doc: unknown) => strToU8(JSON.stringify(doc));
@@ -894,7 +892,7 @@ test("equipped geometry follows the slot binding and shared atlas composition ex
         description: {
           identifier: "demo:owner",
           geometry: { default: "geometry.owner" },
-          held_item_scale: "v.size",
+          held_item_scale: heldItemScale,
           scripts: {
             pre_animation: ["v.size = q.is_sneaking ? 2 : 1;"],
             hide_held_items: "q.is_sprinting",
@@ -918,6 +916,26 @@ test("equipped geometry follows the slot binding and shared atlas composition ex
   await expect(page.locator("small")).toContainText("geometry.owner", { timeout: 30000 });
   await page.getByRole("button", { name: "Attachments and effects" }).click();
   await page.getByLabel("Equipment", { exact: true }).selectOption("2");
+}
+
+test("retrying a failed equipment sample never attaches the tool to a stale frame", async ({ page }) => {
+  await openEquippedTool(page, "q.health +");
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeVisible();
+  await alert.getByRole("button", { name: "Dismiss" }).click();
+  const anchor = page.getByLabel("Attach to", { exact: true });
+  const next = (await anchor.inputValue()) === "Bone · leftitem" ? "rightitem" : "leftitem";
+  await anchor.selectOption("Bone · " + next);
+  const bound = page.getByLabel("Bound item");
+  await expect(alert.or(bound)).toBeVisible();
+  await expect(bound).toHaveCount(0);
+  await expect(alert).toBeVisible();
+});
+
+test("equipped geometry follows the slot binding and shared atlas composition exports both parts", async ({
+  page,
+}) => {
+  await openEquippedTool(page);
   const anchor = page.getByLabel("Attach to", { exact: true });
   await expect(anchor).toHaveValue("Bone · rightitem");
   await expect(page.getByLabel("Bound item")).toHaveText("demo:tool");

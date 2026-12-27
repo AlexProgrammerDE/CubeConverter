@@ -20,7 +20,7 @@ export interface Model {
   evaluate(source: string, time: number): number;
   owner(actor: Model): void;
   setup(): string;
-  equip(scripts: string): void;
+  equip(scripts: string, slot: string): void;
   exportBlock(geometry: string): string;
   exportItem(geometry: string, rotation: string, fitting: string): string;
   exportParts(geometry: string): string;

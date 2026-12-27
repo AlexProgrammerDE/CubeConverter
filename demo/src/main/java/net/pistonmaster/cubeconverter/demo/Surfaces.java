@@ -1,6 +1,7 @@
 package net.pistonmaster.cubeconverter.demo;
 
 import net.pistonmaster.cubeconverter.data.bedrock.BedrockActorData;
+import net.pistonmaster.cubeconverter.data.bedrock.controller.ActorRenderContext;
 import net.pistonmaster.cubeconverter.data.bedrock.controller.BedrockRenderController;
 import net.pistonmaster.cubeconverter.data.bedrock.controller.ModelBindings;
 import net.pistonmaster.cubeconverter.data.bedrock.controller.RenderEvaluation;
@@ -8,7 +9,6 @@ import net.pistonmaster.cubeconverter.molang.runtime.Scope;
 import net.pistonmaster.cubeconverter.molang.runtime.value.MutableObjectBinding;
 import net.pistonmaster.cubeconverter.molang.runtime.value.Value;
 import net.pistonmaster.cubeconverter.resource.ActorMaterials;
-import net.pistonmaster.cubeconverter.resource.BoneMaterials;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -24,6 +24,7 @@ final class Surfaces {
     private final Viewer viewer;
     private final Scope scope;
     private final ActorMaterials materials = new ActorMaterials();
+    private final RenderEvaluation.Timing timing;
 
     Surfaces(Viewer viewer, Scope scope, BedrockActorData entity, Actor.Resources resources) {
         this.viewer = viewer;
@@ -35,6 +36,7 @@ final class Surfaces {
         for (var controller : resources.render())
             definitions.put(controller.identifier(), controller);
         resources.materials().forEach(materials::add);
+        timing = ActorRenderContext.timing(entity, definitions);
     }
 
     private void bind(String name, Map<String, ?> values) {
@@ -68,18 +70,16 @@ final class Surfaces {
         return result;
     }
 
-    List<Layer> evaluate() {
+    List<Layer> evaluate(Runnable animate) {
         var result = new ArrayList<Layer>();
         for (var layer : RenderEvaluation.layers(entity, definitions, viewer::name,
-                arrays -> bind("array", arrays), viewer::number)) {
+                arrays -> bind("array", arrays), viewer::number,
+                viewer::boneOrder, timing, animate)) {
             var surface = layer.surface();
             String geometry = surface.selection().geometry();
-            var bones = viewer.boneNames(geometry);
-            var assignments = new HashMap<String, String>();
-            BoneMaterials.partition(bones, surface.selection().materials()).forEach((id, names) ->
-                    names.forEach(name -> assignments.put(name, id)));
+            var bones = viewer.boneOrder(geometry).visibility();
             var hidden = bones.stream().filter(name -> !layer.visible(name, true)).toList();
-            result.add(new Layer(geometry, surface.textures(), assignments, hidden, layer.controller().ignoreLighting(),
+            result.add(new Layer(geometry, surface.textures(), surface.selection().materials(), hidden, layer.controller().ignoreLighting(),
                     surface.light(), new float[]{surface.offsetU(), surface.offsetV(), surface.scaleU(), surface.scaleV()},
                     layer.colors()));
         }

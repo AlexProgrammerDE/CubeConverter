@@ -122,6 +122,24 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
     }
 
     void advance(float delta, Viewer.Pose pose) {
+        playback(() -> prepare(delta, pose));
+        Runnable animate = () -> {
+            for (var root : roots) root.play(1, pose);
+        };
+        pose.animate(() -> playback(animate));
+    }
+
+    // Render expressions run around the animation callback. Only playback failures reset the clocks.
+    private void playback(Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException failure) {
+            reset();
+            throw failure;
+        }
+    }
+
+    private void prepare(float delta, Viewer.Pose pose) {
         frameDelta = delta;
         budget = 2048;
         states.clear();
@@ -140,7 +158,6 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
         float y = engine.evaluate(scale.scaleY());
         float x = engine.evaluate(scale.scaleX());
         pose.scale(uniform, x, y, z);
-        for (var root : roots) root.play(1, pose);
     }
 
     private void bind(Layer layer) {
