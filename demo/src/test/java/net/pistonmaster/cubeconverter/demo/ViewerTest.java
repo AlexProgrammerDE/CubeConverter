@@ -244,6 +244,81 @@ class ViewerTest {
     }
 
     @Test
+    void onlyAnActiveControllerReadsItsWeightAgainBeforeSamplingChildren() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "animations":{"root":"controller.animation.root","a":"animation.a","b":"animation.b"},
+                  "scripts":{"pre_animation":["v.x=0;"],"animate":[
+                    {"a":"v.x=v.x*10+1;return 1;"},{"root":"v.x=v.x*10+3;return q.is_sneaking;"}]}}}},
+                 "versions":{"controller.animation.root":"1.21.0"},
+                 "controllers":{"controller.animation.root":{"states":{"default":{"animations":["b"]}}}},
+                 "clips":{"animation.a":{"loop":true,"bones":{"arm":{"position":[0,"v.x=v.x*10+2;return 1;",0]}}},
+                          "animation.b":{"loop":true,"bones":{"arm":{"position":[0,"v.x=v.x*10+4;return 2;",0]}}}}}
+                """);
+        assertEquals(1, height(viewer, 0, Map.of("is_sneaking", 0f)));
+        assertEquals(123, viewer.number("v.x"));
+        assertEquals(3, height(viewer, 1, Map.of("is_sneaking", 1f)));
+        assertEquals(12334, viewer.number("v.x"));
+    }
+
+    @Test
+    void nestedControllerCombinesOuterWeightWithTheWeightReadAfterItsTransition() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "animations":{"root":"controller.animation.root","child":"controller.animation.child","a":"animation.a"},
+                  "scripts":{"pre_animation":["v.w=0.25;"],"animate":[{"root":"0.5"}]}}}},
+                 "versions":{"controller.animation.root":"1.21.0","controller.animation.child":"1.21.0"},
+                 "controllers":{
+                   "controller.animation.root":{"states":{"default":{"animations":[{"child":"v.w"}]}}},
+                   "controller.animation.child":{"states":{
+                     "default":{"transitions":[{"done":"v.w=q.is_sneaking;return 0;"}],"animations":["a"]},
+                     "done":{}}}},
+                 "clips":{"animation.a":{"loop":true,"bones":{"arm":{"position":[0,8,0]}}}}}
+                """);
+        assertEquals(.125f, height(viewer, 0, Map.of()));
+        assertEquals(.5f, height(viewer, 1, Map.of("is_sneaking", 1f)));
+        assertEquals(0, height(viewer, 2, Map.of("is_sneaking", 0f)));
+    }
+
+    @Test
+    void aCrossfadeSamplesBothStatesWithTheirOwnLiveControllerWeight() {
+        for (boolean shortest : new boolean[]{false, true}) {
+            var viewer = actorViewer();
+            viewer.actor("""
+                    {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                      "animations":{"root":"controller.animation.root","a":"animation.a","b":"animation.b"},
+                      "scripts":{"pre_animation":["v.n=0;"],"animate":[{"root":"v.n=v.n+1;return v.n==1?0.25:(v.n==2?0.5:1);"}]}}}},
+                     "versions":{"controller.animation.root":"1.21.0"},
+                     "controllers":{"controller.animation.root":{"states":{
+                       "default":{"animations":["a"],"blend_transition":{"0":0.5},"blend_via_shortest_path":%s,
+                         "transitions":[{"next":1}]},"next":{"animations":["b"]}}}},
+                     "clips":{"animation.a":{"loop":true,"bones":{"arm":{"position":[0,8,0]}}},
+                              "animation.b":{"loop":true,"bones":{"arm":{"position":[0,16,0]}}}}}
+                    """.formatted(shortest));
+            assertEquals(1, height(viewer, 0, Map.of()));
+            assertEquals(10, height(viewer, 1, Map.of()));
+            assertEquals(3, viewer.number("v.n"));
+        }
+    }
+
+    @Test
+    void aWeightedOverrideReplacesTheEarlierTrackBeforeScalingItsContribution() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "animations":{"root":"controller.animation.root","a":"animation.a","b":"animation.b"},
+                  "scripts":{"animate":["a",{"root":"0.5"}]}}}},
+                 "controllers":{"controller.animation.root":{"states":{"default":{"animations":["b"]}}}},
+                 "clips":{"animation.a":{"loop":true,"bones":{"arm":{"position":[0,8,0]}}},
+                          "animation.b":{"loop":true,"override_previous_animation":true,
+                            "bones":{"arm":{"position":[0,4,0]}}}}}
+                """);
+        assertEquals(1, height(viewer, 0, Map.of()));
+    }
+
+    @Test
     void aConstantBlendKeepsBothClipsActivePastTheLastKey() {
         var viewer = actorViewer();
         viewer.actor("""
