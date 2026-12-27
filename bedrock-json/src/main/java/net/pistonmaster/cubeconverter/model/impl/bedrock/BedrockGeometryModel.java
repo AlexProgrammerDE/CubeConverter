@@ -51,6 +51,8 @@ public final class BedrockGeometryModel extends Model implements ExportGeometry 
     private static final FormatVersion BINDING = new FormatVersion(1, 16, 0);
     private static final FormatVersion FACE_ROTATION = new FormatVersion(1, 21, 0);
     private static final FormatVersion DISPLAY = new FormatVersion(1, 21, 20);
+    private static final FormatVersion EMBEDDED = new FormatVersion(1, 21, 110);
+    private static final FormatVersion SHELF = new FormatVersion(1, 26, 40);
     private final JsonObject visibleBounds = new JsonObject();
     @Setter
     private String cape;
@@ -66,9 +68,26 @@ public final class BedrockGeometryModel extends Model implements ExportGeometry 
         this.sourceVersion = sourceVersion;
     }
 
+    /**
+     * Return a detached display with Bedrock defaults and inheritance.
+     * Formats before 1.21.110 retain authored embedded values without using them.
+     * Writing the model preserves that behavior unless another field requires a newer format.
+     */
+    public ItemDisplayTransform displayTransform(String context) {
+        if (context.equals("embedded") && sourceVersion != null && sourceVersion.compareTo(EMBEDDED) < 0)
+            return ItemDisplayTransform.defaults(context);
+        var transform = itemDisplayTransforms.get(context);
+        if (transform == null && context.equals("shelf") && (sourceVersion == null || sourceVersion.compareTo(SHELF) < 0))
+            transform = itemDisplayTransforms.get("fixed");
+        return transform == null ? ItemDisplayTransform.defaults(context) : transform.copy();
+    }
+
     // Legacy catalogs are flattened into modern geometry. Preserve newer authored versions on edits.
     private String outputVersion() {
         var version = sourceVersion == null || sourceVersion.compareTo(MODERN) < 0 ? FACE_ROTATION : sourceVersion;
+        if (itemDisplayTransforms.containsKey("shelf") && version.compareTo(SHELF) < 0) return SHELF.toString();
+        // Older formats accept the embedded field but ignore it. Keep it inactive on a round trip.
+        if (sourceVersion == null && itemDisplayTransforms.containsKey("embedded")) return EMBEDDED.toString();
         if (!itemDisplayTransforms.isEmpty() && version.compareTo(DISPLAY) < 0) return DISPLAY.toString();
         if (version.compareTo(FACE_ROTATION) < 0) {
             for (var bone : bones()) {

@@ -72,9 +72,14 @@ public class BedrockGeometryParser {
         }
     }
 
-    private static final JsonDecoder<Map<String, ItemDisplayTransform>> TRANSFORMS =
-            ItemDisplayTransform.CODEC.membersWhere(JsonElement::isJsonObject)
-                    .when(JsonElement::isJsonObject, in -> Map.of());
+    private static final JsonDecoder<Map<String, ItemDisplayTransform>> TRANSFORMS = in -> {
+        if (!(in.value() instanceof JsonObject values)) return Map.of();
+        var result = new LinkedHashMap<String, ItemDisplayTransform>();
+        for (String key : values.keySet()) {
+            if (values.get(key).isJsonObject()) result.put(key, ItemDisplayTransform.fromBedrock(key, in.field(key)));
+        }
+        return result;
+    };
 
     private static final JsonDecoder<List<BedrockGeometryModel>> MODERN = JsonDecoder.object(in -> {
         var geometry = getGeometry(in, "minecraft:geometry", "texture_width", "texture_height");
