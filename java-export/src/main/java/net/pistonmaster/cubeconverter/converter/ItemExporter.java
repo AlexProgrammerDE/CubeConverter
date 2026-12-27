@@ -191,6 +191,7 @@ public final class ItemExporter {
         if (diagnostics != null && factor < 1) diagnostics.add(new Diagnostic(Issue.MODEL_SCALED, null, null));
         scale(model, factor);
         copyDisplay(geometry, model, frame, factor, diagnostics);
+        model.compensateFit(factor, frame != null && frame.hasExtent());
         return model;
     }
 
@@ -238,8 +239,6 @@ public final class ItemExporter {
     }
 
     private static void scale(final JavaItemModel model, final float scale) {
-        model.scale(1 / scale);
-
         for (final Bone parent : model.bones()) {
             for (Map.Entry<Integer, Cube> entry : parent.getCubes().entrySet()) {
                 scale(entry.getValue(), scale);
