@@ -174,6 +174,10 @@ For older formats, construct `ItemExportOptions` with a `JavaModelTarget` and a 
 Call `ItemExporter.exportWithDiagnostics(textures, geometry, options, ModelFit.JAVA_ITEM)` to inspect conversion changes.
 The result includes the model and reports adjusted rotations, scaling, missing parents, missing sprites and unbound face textures.
 
+For separate items, call `geometry.toJavaMultiItemModel(texture)`. Subtract `(8, 0, 8)` from each Java element vertex before you apply the item's `defaultTransformation()`.
+Apply the right rotation, scale, left rotation and translation in that order. Add `(8, 0, 8)` to return to Java item coordinates.
+The transform already includes the reflected X coordinates of the pivots and any offset used to fit a distant cube.
+
 ### Check API compatibility
 
 Put the previous 2.x release JARs in one directory as `cubeconverter.jar`, `vv-json.jar`, `molang.jar` and `molang-modern.jar`.
