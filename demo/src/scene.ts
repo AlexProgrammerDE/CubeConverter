@@ -129,6 +129,7 @@ const factors: Record<string, T.BlendingDstFactor> = {
   Zero: T.ZeroFactor,
   One: T.OneFactor,
   SrcAlpha: T.SrcAlphaFactor,
+  SourceAlpha: T.SrcAlphaFactor,
   OneMinusSrcAlpha: T.OneMinusSrcAlphaFactor,
   DstAlpha: T.DstAlphaFactor,
   OneMinusDstAlpha: T.OneMinusDstAlphaFactor,
@@ -176,6 +177,42 @@ function previewTextures(manager: T.LoadingManager, limit: number) {
   };
 }
 
+type Emission = "full" | "cutout" | "only";
+
+function emission(defines?: string[]): Emission | undefined {
+  if (!defines?.includes("USE_EMISSIVE")) return;
+  if (defines.includes("USE_ONLY_EMISSIVE")) return "only";
+  return defines.includes("ALPHA_TEST") ? "cutout" : "full";
+}
+
+function applyEmission(material: Surface, mode: Emission) {
+  // Bedrock mixes unlit and lit colors in the output color space. Read the
+  // texture alpha before the renderer applies the tint and opaque output alpha.
+  if (mode === "only") material.defines = { ONLY_EMISSIVE: 1 };
+  if (mode === "cutout") material.defines = { EMISSIVE_CUTOUT: 1 };
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <alphatest_fragment>", `
+        float lightWeight = 1.0;
+        #ifdef USE_MAP
+          lightWeight = sampledDiffuseColor.a;
+          #ifdef USE_ALPHAMAP
+            lightWeight = texture2D(alphaMap, vAlphaMapUv).g;
+          #endif
+          #ifdef ONLY_EMISSIVE
+            if (lightWeight == 0.0 || lightWeight == 1.0) discard;
+          #elif defined(EMISSIVE_CUTOUT)
+            if (lightWeight == 0.0 && all(equal(sampledDiffuseColor.rgb, vec3(0.0)))) discard;
+          #endif
+        #endif
+      `)
+      .replace("#include <colorspace_fragment>", `
+        #include <colorspace_fragment>
+        gl_FragColor.rgb = mix(linearToOutputTexel(diffuseColor).rgb, gl_FragColor.rgb, lightWeight);
+      `);
+  };
+}
+
 function surface(
   preview: Preview,
   id: string,
@@ -184,7 +221,7 @@ function surface(
   overlay: boolean,
   textures: ReturnType<typeof previewTextures>,
 ) {
-  const flags = preview.materials[id];
+  const flags = preview.material(id);
   const features = [...(flags?.defines ?? []), ...(flags?.states ?? [])].join(" ").toLowerCase();
   const pixels = url && preview.pack.tgaPixels?.get(url);
   let map: T.Texture | null = null;
@@ -209,46 +246,42 @@ function surface(
     map.wrapS = map.wrapT = T.RepeatWrapping;
   }
   const hints = flags ? features : id.toLowerCase();
-  const additive = !flags && /^(?:charged_creeper|wither_boss_armor)$/.test(hints);
-  const windCharge = !flags && hints === "breeze_wind_charge";
-  const custom = additive || windCharge || !!(flags?.blendSource || flags?.blendDestination);
-  const blended = custom || /blending|translucent|alphablend/.test(hints)
-    || (!flags && (hints === "entity_custom" || hints === "breeze_wind"));
+  const custom = !!(flags?.blendSource || flags?.blendDestination);
+  const source = factors[flags?.blendSource ?? ""] ?? T.SrcAlphaFactor;
+  const blended = custom || /blending|translucent|alphablend/.test(hints);
   const translucent = overlay || blended;
-  // Color masks keep every nonzero sample. Plain cutouts start at 128/255.
-  const cutout = flags
-    ? flags.defines.includes("ALPHA_TEST")
-    : /^entity_alphatest(?:_|$)/.test(hints) || hints === "armor_stand";
-  const mask = flags
-    ? flags.defines.includes("USE_COLOR_MASK") || flags.defines.includes("MULTI_COLOR_TINT")
-    : /change_color|multicolor_tint/.test(hints);
-  const opaque = flags
-    ? !features.includes("alpha_test")
-    : /^entity(?:_nocull|_change_color)?$/.test(hints);
+  const cutout = flags?.defines.includes("ALPHA_TEST");
+  const mask = flags?.defines.includes("USE_COLOR_MASK") || flags?.defines.includes("MULTI_COLOR_TINT");
+  const emissive = emission(flags?.defines);
   let alphaTest = translucent ? 0.001 : 0.1;
   // A blended material can inherit ALPHA_TEST. Blending still uses samples below 128.
-  if (blended) alphaTest = 0;
+  if (blended || emissive) alphaTest = 0;
   else if (cutout && mask) alphaTest = 0.001;
-  else if (cutout && !hints.includes("emissive")) alphaTest = 0.5;
-  else if (opaque && !overlay) alphaTest = 0;
+  else if (cutout) alphaTest = 0.5;
+  else if (flags && !overlay) alphaTest = 0;
   const Material =
-    unlit || /emissive|unlit/.test(hints) ? T.MeshBasicMaterial : T.MeshLambertMaterial;
+    unlit || hints.includes("unlit") || (!emissive && hints.includes("emissive"))
+      ? T.MeshBasicMaterial : T.MeshLambertMaterial;
   const material = new Material({
     map,
     transparent: translucent,
     alphaTest,
+    colorWrite: !features.includes("disablecolorwrite"),
     depthWrite: !translucent && !features.includes("disabledepthwrite"),
     side: /disableculling|double_side/.test(hints) ? T.DoubleSide : T.FrontSide,
     blending: custom ? T.CustomBlending : T.NormalBlending,
-    blendSrc: additive ? T.OneFactor : factors[flags?.blendSource ?? ""] ?? T.SrcAlphaFactor,
-    blendDst: additive || windCharge ? T.OneFactor : factors[flags?.blendDestination ?? ""] ?? T.OneMinusSrcAlphaFactor,
+    blendSrc: source,
+    // Source alpha weights RGB. Applying it to the canvas alpha again squares the opacity.
+    blendSrcAlpha: source === T.SrcAlphaFactor ? T.OneFactor : null,
+    blendDst: factors[flags?.blendDestination ?? ""] ?? T.OneMinusSrcAlphaFactor,
     depthTest: !features.includes("disabledepthtest"),
     depthFunc: depth[flags?.depthFunction ?? ""] ?? T.LessEqualDepth,
     polygonOffset: true,
   });
+  if (emissive) applyEmission(material, emissive);
   material.userData.translucent = translucent;
   material.userData.depthWrite = material.depthWrite;
-  if (!flags && /glint|enchanted/.test(id) && material instanceof T.MeshLambertMaterial)
+  if (/glint|enchanted/.test(hints) && material instanceof T.MeshLambertMaterial)
     material.emissive.setHex(0x482066);
   return material;
 }
@@ -311,13 +344,18 @@ function modelGroup(
   function build(layers: Layer[]) {
     clear();
     let order = 0;
+    const offsets = new Map<string, number[]>();
     layers.forEach((layer, l) => {
       const data = preview.scenes.find((s) => s.name === layer.geometry);
       if (!data) return;
+      const base = offsets.get(layer.geometry) ?? [];
+      offsets.set(layer.geometry, base);
       const paths = layer.textures.length ? layer.textures : [""];
       paths.forEach((path, pass) => {
         const texture = textureURL(preview.pack, path);
         if (pass > 0 && !texture) return;
+        // Each pass visits the same boxes and face groups in geometry order.
+        let group = 0;
         data.bones.forEach((bone, i) => {
           const node = new T.Group();
           node.matrixAutoUpdate = false;
@@ -356,8 +394,12 @@ function modelGroup(
               );
               const priority = ++order;
               mesh.renderOrder = priority;
+              const offset = -Math.min(priority, 64) - pass - l;
+              if (entry.material.depthWrite) base[group] = offset;
+              const units = entry.material.depthFunc === T.EqualDepth ? base[group] ?? offset : offset;
+              group++;
               mesh.onBeforeRender = () => {
-                mesh.material.polygonOffsetUnits = -Math.min(priority, 64) - pass - l;
+                mesh.material.polygonOffsetUnits = units;
               };
               node.add(mesh);
             }

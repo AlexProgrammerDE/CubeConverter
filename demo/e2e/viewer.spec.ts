@@ -1799,41 +1799,152 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
       storage.apply(this, args);
     };
   });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/?example=pip");
-  const json = (value: unknown) => strToU8(JSON.stringify(value));
-  const pixel = (alpha: number, red = 255, blue = 0) =>
-    new Uint8Array([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 40, blue, 0, red, alpha]);
-  const cases: [string, string, boolean, string?][] = [
-    ["low", "entity_alphatest", false], // Hidden by part_visibility for the reference image.
+  await materialFrames(page, [
     ["high", "entity_alphatest", true],
     ["low", "entity_alphatest", false],
     ["faint", "entity", true],
     ["low", "custom_cutout", false],
     ["faint", "entity_alphatest_change_color", true],
-    ["zero", "entity_nocull", true, "entity"],
+    ["zero", "entity_nocull", true, "faint/entity"],
     ["faint", "custom_tint", true],
     ["zero", "custom_tint", false],
     ["low", "armor_stand", false],
+    ["low", "player_alphatest", false],
+    ["low", "wither_skull", false],
+    ["low", "item_in_hand_entity_alphatest_color", false],
+    ["low", "map_marker", false],
+    ["faint", "tropicalfish", true],
+    ["faint", "inherited_mask", true],
+    ["purple", "entity_dissolve_layer0", false],
+    ["purple", "custom_depth", false],
+    ["purple", "custom_color", true],
+    ["zero", "player", true, "faint/entity"],
+    ["low", "inherited_cutout", false],
+    ["low", "inherited_opaque", true],
+    ["zero", "inherited_opaque", true],
     ["zero", "custom_solid", true],
     ["low", "entity_alphablend", true],
-    ["low", "custom_blend", true, "entity_alphablend"],
+    ["low", "custom_blend", true, "low/entity_alphablend"],
+    ["low", "beacon_beam_transparent", true, "low/entity_alphablend"],
+    ["low", "custom_layer_blend", true, "low/entity_alphablend"],
     ["low", "custom_restored", false],
-    ["low", "entity_custom", true, "entity_alphablend"],
+    ["low", "entity_custom", true, "low/entity_alphablend"],
     ["faint", "breeze_wind", true],
     ["faint", "custom_additive", true],
-    ["faint", "charged_creeper", true, "custom_additive"],
-    ["faint", "wither_boss_armor", true, "custom_additive"],
+    ["faint", "charged_creeper", true, "faint/custom_additive"],
+    ["faint", "wither_boss_armor", true, "faint/custom_additive"],
     ["low", "custom_charge", true],
-    ["low", "breeze_wind_charge", true, "custom_charge"],
-    ["transparent_red", "entity", true, "entity"],
+    ["low", "breeze_wind_charge", true, "low/custom_charge"],
+    ["low", "entity_beam_additive", true, "low/custom_charge"],
+    ["transparent_red", "entity", true, "faint/entity"],
     ["purple", "entity", true],
-    ["faint_purple", "entity_nocull", true, "entity"],
-    ["wide_purple", "entity_nocull", true, "entity"],
-    ["png_purple", "entity", true, "entity"],
+    ["faint_purple", "entity_nocull", true, "purple/entity"],
+    ["wide_purple", "entity_nocull", true, "purple/entity"],
+    ["png_purple", "entity", true, "purple/entity"],
     ["control", "entity", true],
-    ["colored", "entity_nocull", true, "entity"],
+    ["colored", "entity_nocull", true, "control/entity"],
+  ]);
+  expect(await page.locator("canvas").getAttribute("data-upload-size")).toBe("4096x1");
+});
+
+test("emissive materials mix light by alpha and discard only excluded texels", async ({ page }) => {
+  const frames = await materialFrames(page, [
+    ["purple", "entity", true],
+    ["zero", "entity_emissive", true],
+    ["zero", "entity_emissive_alpha", true, "zero/entity_emissive"],
+    ["transparent_black", "entity_emissive_alpha", false],
+    ["faint_black", "entity_emissive_alpha_one_sided", true],
+    ["transparent_red", "custom_emissive", true, "zero/entity_emissive"],
+    ["transparent_black", "custom_emissive", false],
+    ["transparent_black", "entity_emissive", true],
+    ["purple", "custom_unlit", true],
+    ["glow", "entity_emissive", true, "purple/custom_unlit"],
+    ["mid", "entity_emissive", true],
+    ["purple", "entity_emissive", true, "purple/entity"],
+    ["purple", "entity_emissive_alpha", true, "purple/entity"],
+    ["purple", "custom_emissive", true, "purple/entity"],
+    ["zero", "custom_only", false],
+    ["faint", "custom_only", true],
+    ["last", "custom_only", true],
+    ["purple", "custom_only", false],
+    ["purple", "enderman_invisible", false],
+    ["zero", "enderman_invisible", false],
+    ["mid", "enderman_invisible", true, "mid/entity_emissive"],
+    ["purple", "blaze_head", true, "purple/entity"],
+    ["zero", "glow_squid", true, "zero/entity_emissive"],
+    // Equal-depth overlays cannot draw without a base layer.
+    ["purple", "entity_emissive_layer_alpha_test", false],
+    ["purple", "entity_emissive_layer_alpha_blend", false],
+    ["purple", "custom_layer", false],
+  ]);
+  const [unlit, half, lit] = await page.evaluate(async (images) => {
+    return Promise.all(images.map(async (image) => {
+      const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + image)).blob());
+      const ctx = new OffscreenCanvas(1, 1).getContext("2d")!;
+      ctx.drawImage(bitmap, -Math.floor(bitmap.width / 2), -Math.floor(bitmap.height / 2));
+      return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    }));
+  }, ["glow/entity_emissive", "mid/entity_emissive", "purple/entity"].map((key) =>
+    frames.get(key)!.toString("base64"),
+  ));
+  expect(unlit).not.toEqual(lit);
+  for (let i = 0; i < 3; i++) {
+    const expected = unlit[i] + (lit[i] - unlit[i]) * (128 / 255);
+    expect(Math.abs(half[i] - expected)).toBeLessThanOrEqual(1);
+  }
+});
+
+test("dissolve and emissive overlays draw on the matching depth pass", async ({ page }) => {
+  await materialFrames(page, [
+    ["purple", "entity_dissolve_layer1", true],
+    ["purple", "entity_emissive_layer_alpha_test", true],
+    ["purple", "entity_emissive_layer_alpha_blend", true],
+  ], { depthPass: true });
+});
+
+test("the reverse of a lone face is visible only with culling disabled", async ({ page }) => {
+  await materialFrames(page, [
+    ["purple", "entity", false],
+    ["purple", "entity_nocull", true],
+    ["purple", "entity_alphatest", true],
+    ["purple", "entity_alphatest_one_sided", false],
+    ["purple", "entity_alphatest_change_color", true],
+    ["purple", "entity_alphatest_multicolor_tint", false],
+    ["purple", "armor_stand", true],
+    ["purple", "entity_emissive", false],
+    ["purple", "entity_emissive_alpha", true],
+    ["purple", "entity_emissive_alpha_one_sided", false],
+    ["purple", "enderman", true],
+    ["purple", "glow_squid", false],
+    ["purple", "entity_alphablend", false],
+    ["purple", "breeze_wind", true],
+    ["purple", "charged_creeper", true],
+    ["purple", "beacon_beam", true],
+    ["purple", "wither_skull", true],
+    ["purple", "map", true],
+    ["purple", "wolf_armor", true],
+    ["purple", "item_in_hand_entity_alphatest_color", true],
+    ["purple", "villager_v2_masked", true],
+    ["purple", "custom_both", true],
+    ["purple", "custom_one", false],
+    ["purple", "inherited_cutout", true],
+    ["purple", "inherited_opaque", false],
+  ], { backFace: true });
+});
+
+type MaterialCase = [texture: string, material: string, visible: boolean, reference?: string];
+
+async function materialFrames(page: Page, samples: MaterialCase[], { backFace = false, depthPass = false } = {}) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?example=pip");
+  const json = (value: unknown) => strToU8(JSON.stringify(value));
+  const pixel = (alpha: number, red = 255, blue = 0) =>
+    new Uint8Array([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 40, blue, 0, red, alpha]);
+  const cases: MaterialCase[] = [
+    ["low", "entity_alphatest", false], // Hidden by part_visibility for the reference image.
+    ...samples,
   ];
+  const charged = cases.findIndex(([, m]) => m === "charged_creeper");
   const wide = Buffer.alloc(18 + 8192 * 2 * 4);
   wide.set(pixel(1, 92, 77));
   wide.writeUInt16LE(8192, 12);
@@ -1845,6 +1956,8 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
     "textures/high.tga": pixel(128),
     "textures/faint.tga": pixel(1),
     "textures/zero.tga": pixel(0),
+    "textures/transparent_black.tga": pixel(0, 0),
+    "textures/faint_black.tga": pixel(1, 0),
     // Matching red/green and blue/yellow rows. Only the TGA uses low alpha.
     "textures/control.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAF0lEQVR4nGP4z8DwHwwZGP7///+f4T8AR8oI+P1do8oAAAAASUVORK5CYII=", "base64"),
     "textures/colored.tga": new Uint8Array([
@@ -1852,6 +1965,9 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
       0, 0, 255, 0, 0, 255, 0, 1, 255, 0, 0, 2, 0, 255, 255, 3,
     ]),
     "textures/purple.tga": pixel(255, 92, 77),
+    "textures/glow.tga": pixel(0, 92, 77),
+    "textures/mid.tga": pixel(128, 92, 77),
+    "textures/last.tga": pixel(254),
     "textures/faint_purple.tga": pixel(1, 92, 77),
     // RGBA PNGs with (255,0,0,0) and (92,0,77,1).
     "textures/transparent_red.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DAAAAEAQEARwbK3gAAAABJRU5ErkJggg==", "base64"),
@@ -1860,7 +1976,11 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
       format_version: "1.12.0",
       "minecraft:geometry": [{
         description: { identifier: "geometry.mask", texture_width: 1, texture_height: 1 },
-        bones: [{ name: "body", cubes: [{ origin: [-2, 0, -2], size: [4, 4, 4], uv: [0, 0] }] }],
+        bones: [{ name: "body", cubes: [{
+          origin: [-2, 0, -2], size: [4, 4, 4],
+          // A single face isolates the sample from any second pass on the opposite side.
+          uv: { [backFace ? "south" : "north"]: { uv: [0, 0], uv_size: [1, 1] } },
+        }] }],
       }],
     }),
     "actor.json": json({
@@ -1869,8 +1989,13 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
           identifier: "test:mask",
           geometry: { default: "geometry.mask" },
           textures: Object.fromEntries(cases.map(([key]) => [key, "textures/" + key])),
-          materials: Object.fromEntries(cases.map(([, id]) => [id, id])),
-          render_controllers: ["controller.render.mask"],
+          materials: {
+            depth: "entity_dissolve_layer0",
+            ...Object.fromEntries(cases.filter(([, id]) => id !== "charged_creeper").map(([, id]) => [id, id])),
+          },
+          render_controllers: depthPass
+            ? ["controller.render.depth", "controller.render.mask"]
+            : ["controller.render.mask"],
         },
       },
     }),
@@ -1883,10 +2008,27 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
         "custom_restored:custom_blend": { "-states": ["Blending"] },
         "custom_additive:custom_blend": { blendSrc: "One", blendDst: "One" },
         "custom_charge:custom_blend": { blendSrc: "SourceAlpha", blendDst: "One" },
+        "custom_emissive:custom_cutout": { "+defines": ["USE_EMISSIVE"] },
+        custom_unlit: { defines: ["UNLIT"] },
+        "custom_both:custom_cutout": { "+states": ["DisableCulling"] },
+        "custom_one:custom_both": { "-states": ["DisableCulling"] },
+        custom_layer: { depthFunc: "Equal" },
+        "custom_depth:entity": { "+states": ["DisableColorWrite"] },
+        "custom_color:custom_depth": { "-states": ["DisableColorWrite"] },
+        "inherited_mask:guardian_ghost": { "+defines": ["ALPHA_TEST"], "-states": ["Blending"] },
+        "custom_layer_blend:entity_emissive_layer_alpha_blend": { depthFunc: "Less" },
+        "inherited_cutout:entity_alphatest": {},
+        "inherited_opaque:inherited_cutout": { "-defines": ["ALPHA_TEST"], "-states": ["DisableCulling"] },
+        "custom_only:custom_emissive": { "+defines": ["USE_ONLY_EMISSIVE"] },
       },
     }),
     "render.json": json({
       render_controllers: {
+        "controller.render.depth": {
+          geometry: "Geometry.default",
+          textures: ["Texture.low"],
+          materials: [{ "*": "Material.depth" }],
+        },
         "controller.render.mask": {
           geometry: "Geometry.default",
           arrays: {
@@ -1899,7 +2041,8 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
           },
           part_visibility: [{ body: "q.target_y_rotation != 0" }],
           textures: ["Array.images[q.target_y_rotation]"],
-          materials: [{ "*": "Array.look[q.target_y_rotation]" }],
+          // A controller expression can return a built-in ID without an actor alias.
+          materials: [{ "*": `q.target_y_rotation == ${charged} ? 'charged_creeper' : Array.look[q.target_y_rotation]` }],
         },
       },
     }),
@@ -1925,7 +2068,7 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
     const frame = await canvas.screenshot();
     expect.soft(frame.equals(empty), material + " with " + texture).toBe(!visible);
     if (reference) expect.soft(frame.equals(frames.get(reference)!), material + " matches " + reference).toBe(true);
-    frames.set(material, frame);
+    frames.set(texture + "/" + material, frame);
   }
-  expect(await canvas.getAttribute("data-upload-size")).toBe("4096x1");
-});
+  return frames;
+}

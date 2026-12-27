@@ -256,8 +256,9 @@ public final class Viewer {
     }
 
     @JSExport
-    public String materials() {
-        return surfaces == null ? "{}" : ViewerJson.EFFECTIVE.map().encode(surfaces.effective()).toString();
+    public String material(String id) {
+        var effective = surfaces == null ? null : surfaces.effective(id);
+        return effective == null ? "null" : ViewerJson.EFFECTIVE.encode(effective).toString();
     }
 
     String name(String source) {

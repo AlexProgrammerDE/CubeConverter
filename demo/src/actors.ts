@@ -1,4 +1,5 @@
 import type { Pack } from "./files";
+import { entityMaterials } from "./materials";
 import { Viewer } from "./runtime";
 import { parse, type ParseError } from "jsonc-parser";
 import vanillaIndex from "./vanilla.json" with { type: "json" };
@@ -160,7 +161,7 @@ export async function resources(pack: Pack, actor: Document, playback: boolean) 
   }
   if (paths.size > 64) throw Error("Too many inherited resource files for this actor.");
   if (paths.size) graph = resolve(await Promise.all([...paths].map(vanilla)));
-  return JSON.stringify({ ...graph, actor, materials });
+  return JSON.stringify({ ...graph, actor, materials: [entityMaterials, ...materials] });
 }
 
 export const flags = {

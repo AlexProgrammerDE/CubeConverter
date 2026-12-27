@@ -101,17 +101,20 @@ export async function prepare(
     particleEffects: Record<string, string>;
     particleEmitters: Record<string, string>;
   } = JSON.parse(java.options());
-  const materials: Record<
-    string,
-    {
-      defines: string[];
-      states: string[];
-      blendSource?: string;
-      blendDestination?: string;
-      depthFunction?: string;
-    }
-  > = JSON.parse(java.materials());
-  return { java, scenes, options, data, pack, materials, fallback, singleChannel, follow: follow && automatic };
+  // Controllers can select material IDs that aren't in the actor's aliases.
+  type Material = {
+    defines: string[];
+    states: string[];
+    blendSource?: string;
+    blendDestination?: string;
+    depthFunction?: string;
+  };
+  const materials = new Map<string, Material | null>();
+  function material(id: string) {
+    if (!materials.has(id)) materials.set(id, JSON.parse(java.material(id)));
+    return materials.get(id);
+  }
+  return { java, scenes, options, data, pack, material, fallback, singleChannel, follow: follow && automatic };
 }
 
 export type Preview = Awaited<ReturnType<typeof prepare>>;
