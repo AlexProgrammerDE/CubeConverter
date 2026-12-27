@@ -1378,4 +1378,20 @@ class PackResourcesTest {
         assertEquals(1, selected.textures().size());
         assertThrows(UnsupportedOperationException.class, () -> selected.textures().entrySet().iterator().next().setValue(""));
     }
+
+    @Test
+    void fallsBackToEnglishForMissingSkinLabelsInsideTheSelectedPack() throws Exception {
+        var files = PackFiles.of(Map.of(
+                "a/manifest.json", bytes("{modules:[{type:'skin_pack'}]}"),
+                "a/skins.json", bytes("{localization_name:'crew',skins:[{localization_name:'pilot',texture:'pilot.png'}]}"),
+                "a/texts/en_US.lang", bytes("skinpack.crew=Flight crew\nskin.crew.pilot=Captain\n"),
+                "a/texts/fr_FR.lang", bytes("skinpack.crew=Équipage\n"),
+                "texts/fr_FR.lang", bytes("skin.crew.pilot=Outside\n")));
+        var partial = new ClassicSkinPack(files, "fr_FR").catalog();
+        assertEquals("Équipage", partial.name());
+        assertEquals("Captain", partial.skins().get(0).name());
+        var missing = new ClassicSkinPack(files, "de_DE").catalog();
+        assertEquals("Flight crew", missing.name());
+        assertEquals("Captain", missing.skins().get(0).name());
+    }
 }
