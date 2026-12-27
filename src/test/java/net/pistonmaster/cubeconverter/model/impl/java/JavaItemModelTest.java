@@ -153,9 +153,25 @@ class JavaItemModelTest {
             {"origin":[0,0,0],"size":[2,2,2],"uv":[0,0]}
             """);
         final JsonObject faces = model.getAsJsonArray("elements").get(0).getAsJsonObject().getAsJsonObject("faces");
-        assertEquals(List.of("DOWN", "UP", "NORTH", "SOUTH", "WEST", "EAST"),
+        assertEquals(List.of("DOWN", "UP", "NORTH", "SOUTH", "WEST", "EAST", "particle"),
                 List.copyOf(model.getAsJsonObject("textures").keySet()));
         assertEquals(List.of("down", "up", "north", "south", "west", "east"), List.copyOf(faces.keySet()));
+    }
+
+    @Test
+    void generatedItemsAndBlocksResolveTheirParticleFromAnAvailableTexture() {
+        var item = geometry("""
+                {"origin":[0,0,0],"size":[2,2,2],"uv":{"south":{"uv":[0,0],"uv_size":[2,2]}}}
+                """).toJavaItemModel("example:item/actor", ItemExportOptions.MODERN);
+        item.textures().clear();
+        item.textures().put(Direction.SOUTH, "example:item/side");
+        for (var model : List.of(item.toJson(), item.toBlockModel().model())) {
+            var textures = model.getAsJsonObject("textures");
+            assertEquals("#SOUTH", textures.get("particle").getAsString());
+            assertEquals("example:item/side", textures.get("SOUTH").getAsString());
+        }
+        item.textures().clear();
+        assertFalse(item.toJson().getAsJsonObject("textures").has("particle"));
     }
 
     @Test
