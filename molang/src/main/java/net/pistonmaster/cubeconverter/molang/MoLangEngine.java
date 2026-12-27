@@ -21,6 +21,7 @@ import net.pistonmaster.cubeconverter.molang.lexer.MolangLexer;
 import net.pistonmaster.cubeconverter.molang.lexer.TokenKind;
 import net.pistonmaster.cubeconverter.molang.parser.ast.Expression;
 import net.pistonmaster.cubeconverter.molang.runtime.Scope;
+import net.pistonmaster.cubeconverter.molang.runtime.util.CaseInsensitiveStringHashMap;
 import net.pistonmaster.cubeconverter.molang.runtime.value.MutableObjectBinding;
 import net.pistonmaster.cubeconverter.molang.runtime.value.Value;
 import net.pistonmaster.cubeconverter.molang.runtime.value.NumberValue;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.Collections;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class MoLangEngine {
@@ -603,6 +605,18 @@ public final class MoLangEngine {
             }
             this.slots.set(slot, number);
             return true;
+        }
+
+        @Override
+        public Map<String, ObjectProperty> entries() {
+            final Map<String, ObjectProperty> result = new CaseInsensitiveStringHashMap<>(super.entries());
+            NAMES.forEach((name, slot) -> {
+                final Value value = this.slots.value(slot);
+                if (value != null) {
+                    result.put(name, ObjectProperty.property(value, false));
+                }
+            });
+            return Collections.unmodifiableMap(result);
         }
 
     }
