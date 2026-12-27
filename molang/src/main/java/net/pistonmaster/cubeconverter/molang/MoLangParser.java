@@ -57,26 +57,49 @@ public final class MoLangParser {
             Pattern.compile("(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?[fF](?![\\w.])");
     /** Operator changes are keyed by the authoring pack, independently of the client target. */
     public enum Rules {
-        LEGACY, V1_18_10, MODERN;
+        LEGACY, V1_18_10, V1_18_20, MODERN;
 
         public static Rules forPack(String minimumEngineVersion) {
+            return forAnimationController(minimumEngineVersion, null);
+        }
+
+        /** Before 1.20.50 animation controllers use their own format version for Molang changes. */
+        public static Rules forAnimationController(String minimumEngineVersion, String formatVersion) {
             if (minimumEngineVersion == null || minimumEngineVersion.isEmpty()) return MODERN;
-            String[] parts = minimumEngineVersion.split("[.+-]", 4);
-            int major = Integer.parseInt(parts[0]);
-            int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
-            int patch = parts.length > 2 ? Integer.parseInt(parts[2]) : 0;
-            if (major != 1) return major > 1 ? MODERN : LEGACY;
-            if (minor != 18) return minor > 18 ? MODERN : LEGACY;
-            return patch >= 20 ? MODERN : patch >= 10 ? V1_18_10 : LEGACY;
+            Version version = Version.parse(minimumEngineVersion);
+            if (formatVersion != null && !formatVersion.isEmpty() && version.before(20, 50)) {
+                version = Version.parse(formatVersion);
+            }
+            if (version.before(18, 10)) return LEGACY;
+            if (version.before(18, 20)) return V1_18_10;
+            return version.before(19, 60) ? V1_18_20 : MODERN;
+        }
+
+        private record Version(int major, int minor, int patch) {
+            static Version parse(String version) {
+                String[] parts = version.split("[.+-]", 4);
+                return new Version(Integer.parseInt(parts[0]), parts.length > 1 ? Integer.parseInt(parts[1]) : 0,
+                        parts.length > 2 ? Integer.parseInt(parts[2]) : 0);
+            }
+
+            boolean before(int minor, int patch) {
+                if (major != 1) return major < 1;
+                return this.minor == minor ? this.patch < patch : this.minor < minor;
+            }
         }
 
         int precedence(BinaryExpression.Op op) {
-            if (this == MODERN) return op.precedence();
+            if (this == MODERN || this == V1_18_20) return op.precedence();
             return switch (op) {
                 case AND -> BinaryExpression.Op.OR.precedence();
                 case OR -> BinaryExpression.Op.AND.precedence();
-                case LT, LTE, GT, GTE -> BinaryExpression.Op.EQ.precedence();
-                case EQ, NEQ -> BinaryExpression.Op.LT.precedence();
+                // Older controllers rank individual comparisons, even opposite inequalities.
+                case LT -> 700;
+                case EQ -> 650;
+                case GTE -> 600;
+                case GT -> 550;
+                case LTE -> 500;
+                case NEQ -> 450;
                 default -> op.precedence();
             };
         }
@@ -266,7 +289,11 @@ public final class MoLangParser {
                         throw this.error("An assignment requires a variable member on its left side");
                     }
                     this.next();
-                    left = new BinaryExpression(operation, left, this.expression(precedence));
+                    final Expression right = this.expression(precedence);
+                    // Only a runtime divisor lost its sign before 1.19.60. Constant divisors kept it.
+                    final boolean absolute = operation == BinaryExpression.Op.DIV && rules != Rules.MODERN
+                            && !MoLangControlFlow.constantNumber(right, 0);
+                    left = new BinaryExpression(absolute ? BinaryExpression.Op.DIV_ABS : operation, left, right);
                 }
             }
         } finally {
@@ -306,17 +333,42 @@ public final class MoLangParser {
                 || value >= '0' && value <= '9' || value == '_' || value == '.';
     }
 
+    // The lexer has already validated the number. Bedrock accumulates 32-bit integers,
+    // adds up to eight fractional digits in float, then applies the exponent in double.
+    private static float number(String source) {
+        final int exponent = Math.max(source.indexOf('e'), source.indexOf('E'));
+        final int end = exponent < 0 ? source.length() : exponent;
+        final int point = source.indexOf('.');
+        float value = digits(source, 0, point < 0 ? end : point);
+        if (point >= 0) {
+            int length = Math.min(8, end - point - 1);
+            int fraction = digits(source, point + 1, point + 1 + length);
+            int scale = 1;
+            for (int i = 0; i < length; i++) scale *= 10;
+            value += (float) fraction / scale;
+        }
+        if (exponent < 0) return value;
+        final char sign = source.charAt(exponent + 1);
+        final int power = digits(source, exponent + (sign == '-' || sign == '+' ? 2 : 1), source.length());
+        return (float) (value * Math.pow(10, sign == '-' ? -power : power));
+    }
+
+    private static int digits(String source, int start, int end) {
+        int value = 0;
+        for (int i = start; i < end; i++) value = value * 10 + Character.digit(source.charAt(i), 10);
+        return value;
+    }
+
     private Expression prefix() throws IOException {
         final var token = this.lexer.current();
         this.next();
         return switch (token.kind()) {
-            case FLOAT -> FloatExpression.of(Float.parseFloat(token.value()));
+            case FLOAT -> FloatExpression.of(number(token.value()));
             case DOT -> {
-                if (this.kind() != TokenKind.FLOAT
-                        || !this.lexer.current().value().chars().allMatch(value -> value >= '0' && value <= '9')) {
+                if (this.kind() != TokenKind.FLOAT || this.lexer.current().value().indexOf('.') >= 0) {
                     throw this.error("Expected decimal digits after the decimal point");
                 }
-                final Expression value = FloatExpression.of(Float.parseFloat("." + this.lexer.current().value()));
+                final Expression value = FloatExpression.of(number("." + this.lexer.current().value()));
                 this.next();
                 yield value;
             }

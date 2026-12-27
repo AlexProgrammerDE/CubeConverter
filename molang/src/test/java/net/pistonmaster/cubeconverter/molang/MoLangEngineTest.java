@@ -547,6 +547,77 @@ class MoLangEngineTest {
     }
 
     @Test
+    void treatsDivisorsSmallerThanFloatEpsilonAsZero() throws Exception {
+        final Scope scope = Scope.standard();
+        assertEquals(0F, MoLangEngine.eval(scope, "1 / (1 / 8388609)").getAsNumber());
+        assertEquals(8388608F, MoLangEngine.eval(scope, "1 / (1 / 8388608)").getAsNumber());
+        assertEquals(0F, MoLangEngine.eval(scope, "v.d = -0.0000001; return 1 / v.d;").getAsNumber());
+    }
+
+    @Test
+    void divisionBindsMoreTightlyThanMultiplicationWithLiteralAndRuntimeOperands() throws Exception {
+        final Scope scope = Scope.standard();
+        MoLangEngine.eval(scope, "v.three=3; v.one=1; v.seven=7;");
+        for (final var rules : MoLangParser.Rules.values()) {
+            final var engine = new MoLangEngine.CompiledExpressions(rules);
+            assertEquals(3F * (1F / 7F), engine.eval(scope, "3 * 1 / 7").getAsNumber());
+            assertEquals(3F * (1F / 7F), engine.eval(scope, "v.three * v.one / v.seven").getAsNumber());
+            assertEquals(3F / 7F, engine.eval(scope, "(v.three * v.one) / v.seven").getAsNumber());
+            assertEquals(0.25F, engine.eval(scope, "1 / 2 / 2").getAsNumber());
+        }
+    }
+
+    @Test
+    void onlyLegacyDynamicDivisorsLoseTheirSign() throws Exception {
+        final Scope scope = Scope.standard();
+        final var legacy = new MoLangEngine.CompiledExpressions(MoLangParser.Rules.forPack("1.19.59"));
+        final var modern = new MoLangEngine.CompiledExpressions(MoLangParser.Rules.forPack("1.19.60"));
+        legacy.runPreAnimation(scope, List.of("v.d = -2;", "v.x = 8 / v.d;"));
+        assertEquals(4F, modern.eval(scope, "v.x").getAsNumber());
+        assertEquals(-4F, modern.eval(scope, "8 / v.d").getAsNumber());
+        assertEquals(-2F, legacy.eval(scope, "-8 / (v.d * 2)").getAsNumber());
+        assertEquals(1F, legacy.eval(scope, "v.d / -2").getAsNumber());
+        assertEquals(-4F, legacy.eval(scope, "8 / math.min(-2, -1)").getAsNumber());
+        assertEquals(1F, legacy.eval(scope, "0 && 1 || 1").getAsNumber());
+    }
+
+    @Test
+    void olderPacksUseTheControllerFormatForVersionedOperators() throws Exception {
+        final Scope scope = Scope.standard();
+        final var older = new MoLangEngine.CompiledExpressions(MoLangParser.Rules.forAnimationController("1.20.49", "1.18.10"));
+        final var newer = new MoLangEngine.CompiledExpressions(MoLangParser.Rules.forAnimationController("1.20.50", "1.18.10"));
+        assertEquals(2F, older.eval(scope, "1 ? 2 : 3 ? 4 : 5").getAsNumber());
+        assertEquals(0F, older.eval(scope, "0 && 1 || 1").getAsNumber());
+        assertEquals(1F, newer.eval(scope, "0 && 1 || 1").getAsNumber());
+        assertEquals(4F, older.eval(scope, "v.d = -2; return 8 / v.d;").getAsNumber());
+        assertEquals(-4F, newer.eval(scope, "8 / v.d").getAsNumber());
+    }
+
+    @Test
+    void readsEightFractionDigitsBeforeApplyingTheExponent() throws Exception {
+        final Scope scope = scope();
+        assertEquals(0F, MoLangEngine.eval(scope, "0.000000001").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "0.000000019999e+8").getAsNumber());
+        assertEquals(5F, MoLangEngine.eval(scope, ".5e1").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "1.23456789 == 1 + 23456789 / 100000000").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "4294967297").getAsNumber());
+    }
+
+    @Test
+    void resolvesLegacyComparisonChainsBeforeThePrecedenceChange() throws Exception {
+        final Scope scope = scope();
+        final var old = new MoLangEngine.CompiledExpressions(MoLangParser.Rules.forPack("1.18.10"));
+        final var current = new MoLangEngine.CompiledExpressions(MoLangParser.Rules.forPack("1.18.20"));
+        assertEquals(1F, old.eval(scope, "1 < 2 == 1").getAsNumber());
+        assertEquals(1F, old.eval(scope, "2 != 1 == 0").getAsNumber());
+        assertEquals(0F, old.eval(scope, "0 >= 0 < 2").getAsNumber());
+        assertEquals(0F, old.eval(scope, "1 > 0 >= 0").getAsNumber());
+        assertEquals(1F, old.eval(scope, "0 <= 0 > 2").getAsNumber());
+        assertEquals(0F, current.eval(scope, "2 != 1 == 0").getAsNumber());
+        assertEquals(1F, current.eval(scope, "0 >= 0 < 2").getAsNumber());
+    }
+
+    @Test
     void roundsEachArithmeticOperationAndAssignedValueToFloat() throws Exception {
         final Scope scope = scope();
         assertEquals(0F, MoLangEngine.eval(scope, "16777216 + 1 - 16777216").getAsNumber());

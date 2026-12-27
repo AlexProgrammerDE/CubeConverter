@@ -95,7 +95,9 @@ graph for each animation root you need. The host owns playback state, queries an
 For older packs, use the layer that supplied the expression. For example, take the layer from
 `animations().clips().find(id).orElseThrow().source().layer()`. Pass its `minimumEngineVersion()` to
 `MoLangParser.Rules.forPack` and construct one `MoLangEngine.CompiledExpressions` per rule set.
-The no-argument constructor uses modern precedence. The numeric version on an authored
+For animation controllers, pass the pack version and the controller source's `formatVersion()` to
+`MoLangParser.Rules.forAnimationController`. Packs before 1.20.50 use the file version for these rules.
+The no-argument constructor uses modern rules. The numeric version on an authored
 `Expression.Script` is separate from the pack version and survives a JSON round trip.
 
 Add `image-io` to either distribution on a JVM with `java.desktop`. Supply a pixel limit to `PackImage`.

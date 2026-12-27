@@ -226,7 +226,7 @@ final class MoLangControlFlow {
     }
 
     /** Numeric compiler constants can be embedded in temporary-store and operator payloads. */
-    private static boolean constantNumber(final Expression expression, final int depth) {
+    static boolean constantNumber(final Expression expression, final int depth) {
         if (depth > MoLangParser.MAX_NESTING) {
             return false;
         }
@@ -312,7 +312,8 @@ final class MoLangControlFlow {
             case ADD -> left + right;
             case SUB -> left - right;
             case MUL -> left * right;
-            case DIV -> right == 0F ? 0F : left / right;
+            case DIV -> MoLangMath.divide(left, right);
+            case DIV_ABS -> MoLangMath.divide(left, Math.abs(right));
             case LT -> left < right ? 1F : 0F;
             case LTE -> left <= right ? 1F : 0F;
             case GT -> left > right ? 1F : 0F;
@@ -985,12 +986,12 @@ final class MoLangControlFlow {
                     return left.number(frame) * right.number(frame);
                 }
             };
-            case DIV -> new NumberNode() {
+            case DIV, DIV_ABS -> new NumberNode() {
                 @Override
                 public float number(final Frame frame) {
                     final float dividend = left.number(frame);
                     final float divisor = right.number(frame);
-                    return divisor == 0F ? 0F : dividend / divisor;
+                    return MoLangMath.divide(dividend, binary.op() == BinaryExpression.Op.DIV_ABS ? Math.abs(divisor) : divisor);
                 }
             };
             case CONDITIONAL -> frame -> left.test(frame) ? conditional(frame, right.eval(frame)) : NumberValue.zero();

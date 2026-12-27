@@ -26,6 +26,7 @@ package net.pistonmaster.cubeconverter.molang.runtime;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import net.pistonmaster.cubeconverter.molang.MoLangMath;
 import net.pistonmaster.cubeconverter.molang.parser.ast.*;
 import net.pistonmaster.cubeconverter.molang.runtime.value.*;
 
@@ -55,14 +56,7 @@ public final class ExpressionInterpreter<T> implements ExpressionVisitor<Value>,
             },
             arithmetic((a, b) -> a.eval() - b.eval()),
             arithmetic((a, b) -> a.eval() * b.eval()),
-            arithmetic((a, b) -> {
-                // Molang allows division by zero,
-                // which is always equal to 0
-                final float dividend = a.eval();
-                final float divisor = b.eval();
-                if (divisor == 0) return 0;
-                else return dividend / divisor;
-            }),
+            arithmetic((a, b) -> MoLangMath.divide(a.eval(), b.eval())),
             (evaluator, a, b) -> { // arrow
                 final Value val = a.visit(evaluator);
                 if (!(val instanceof JavaValue)) {
@@ -107,7 +101,8 @@ public final class ExpressionInterpreter<T> implements ExpressionVisitor<Value>,
                 return NumberValue.zero();
             },
             equality(true), // eq
-            equality(false) // neq
+            equality(false), // neq
+            arithmetic((a, b) -> MoLangMath.divide(a.eval(), Math.abs(b.eval())))
     );
 
     private final T entity;
