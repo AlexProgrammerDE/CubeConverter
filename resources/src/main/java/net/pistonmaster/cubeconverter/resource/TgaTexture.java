@@ -70,10 +70,6 @@ public final class TgaTexture {
         if ((long) width * height > Math.min(maxPixels, Integer.MAX_VALUE - 8L)) {
             throw new IllegalArgumentException("Image dimensions " + width + "x" + height + " exceed the decoding limit");
         }
-        final int descriptor = unsigned(data[17]);
-        if ((descriptor & 0xC0) != 0) {
-            throw new IllegalArgumentException("Unsupported TGA interleaving");
-        }
         final Cursor cursor = new Cursor(data, HEADER_SIZE + unsigned(data[0]));
         int[] palette = null;
         if (indexed) {
@@ -89,8 +85,8 @@ public final class TgaTexture {
                 palette[i] = color(cursor, paletteBits, false);
             }
         }
-        final boolean rightOrigin = (descriptor & 0x10) != 0;
-        final boolean topOrigin = (descriptor & 0x20) != 0;
+        // Bedrock only uses bit 5 of the descriptor. It reads columns in file order.
+        final boolean topOrigin = (data[17] & 0x20) != 0;
         final int pixelCount = width * height;
         final int[] pixels = new int[pixelCount];
         int index = 0;
@@ -104,7 +100,7 @@ public final class TgaTexture {
             final int repeatedColor = repeated ? pixel(cursor, bitsPerPixel, grey, palette) : 0;
             for (int i = 0; i < count; i++, index++) {
                 final int color = repeated ? repeatedColor : pixel(cursor, bitsPerPixel, grey, palette);
-                final int x = rightOrigin ? width - 1 - index % width : index % width;
+                final int x = index % width;
                 final int y = topOrigin ? index / width : height - 1 - index / width;
                 pixels[y * width + x] = color;
             }
