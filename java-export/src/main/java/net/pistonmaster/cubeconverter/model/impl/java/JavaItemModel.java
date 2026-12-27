@@ -159,6 +159,11 @@ public final class JavaItemModel extends Model {
             textures.addProperty(direction.getKey().name(), direction.getValue());
         }
         materialTextures.forEach((material, texture) -> textures.addProperty(new TextureReference.Material(material).key(), texture));
+        // A generated model has no parent to supply the particle sprite. Use a
+        // reference so texture variants can replace the binding without rewriting faces.
+        if (!json.has("textures") && !json.has("parent") && !textures.isEmpty()) {
+            textures.addProperty("particle", "#" + textures.keySet().iterator().next());
+        }
         return textures;
     }
 
