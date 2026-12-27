@@ -10,6 +10,7 @@ import net.pistonmaster.cubeconverter.animation.MolangCodecs;
 import net.pistonmaster.cubeconverter.codec.JsonCodec;
 import net.pistonmaster.cubeconverter.codec.JsonCodecs;
 import net.pistonmaster.cubeconverter.codec.JsonDecoder;
+import net.pistonmaster.cubeconverter.codec.JsonEncoder;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -183,11 +184,18 @@ public abstract sealed class BedrockActorData permits BedrockEntityData, Bedrock
         }
 
         public record Scale(String scale, String scaleX, String scaleY, String scaleZ) {
-            public static final JsonCodec<Scale> CODEC = JsonCodec.object(
-                    MolangCodecs.EXPRESSION.fieldOf("scale", Scale::scale).defaulted("1"),
-                    MolangCodecs.EXPRESSION.fieldOf("scaleX", Scale::scaleX).aliases("scalex").defaulted("1"),
-                    MolangCodecs.EXPRESSION.fieldOf("scaleY", Scale::scaleY).aliases("scaley").defaulted("1"),
-                    MolangCodecs.EXPRESSION.fieldOf("scaleZ", Scale::scaleZ).aliases("scalez").defaulted("1"), Scale::new);
+            public static final JsonCodec<Scale> CODEC = JsonCodec.of(JsonEncoder.object(
+                    MolangCodecs.EXPRESSION.defaultField("scale", Scale::scale, "1"),
+                    MolangCodecs.EXPRESSION.defaultField("scaleX", Scale::scaleX, "1"),
+                    MolangCodecs.EXPRESSION.defaultField("scaleY", Scale::scaleY, "1"),
+                    MolangCodecs.EXPRESSION.defaultField("scaleZ", Scale::scaleZ, "1")), in -> {
+                // Even an explicit unit scale suppresses axis expressions and their side effects.
+                if (in.has("scale")) return new Scale(in.get("scale", MolangCodecs.EXPRESSION), "1", "1", "1");
+                return new Scale("1",
+                        in.get(in.has("scalex") ? "scalex" : "scaleX", MolangCodecs.EXPRESSION, "1"),
+                        in.get(in.has("scaley") ? "scaley" : "scaleY", MolangCodecs.EXPRESSION, "1"),
+                        in.get(in.has("scalez") ? "scalez" : "scaleZ", MolangCodecs.EXPRESSION, "1"));
+            });
         }
 
         public record Animate(String name, String expression) {

@@ -43,11 +43,13 @@ class ValidationTest {
         assertThrows(CodecException.class, () -> BlockEntry.DOCUMENT.decode(input));
     }
 
-    @Test void canonicalScaleWinsOverAnAliasAndWritesOnlyTheCanonicalName() {
+    @Test void lowercaseScaleWinsInEitherOrderAndWritesOnlyTheCanonicalName() {
         var scale = Scale.CODEC.decode(JsonParser.parseString("""
-                {"scalex":"old","scaleX":"new","scaley":2}
+                {"scalex":"lower","scaleX":"upper","scaleY":4,"scaley":2,"scaleZ":3}
                 """));
-        assertEquals(JsonParser.parseString("{\"scaleX\":\"new\",\"scaleY\":\"2\"}"), Scale.CODEC.encode(scale));
+        assertEquals(JsonParser.parseString("""
+                {"scaleX":"lower","scaleY":"2","scaleZ":"3"}
+                """), Scale.CODEC.encode(scale));
     }
 
     @Test void distinguishesAbsentNullAndMalformedOptionalFields() {

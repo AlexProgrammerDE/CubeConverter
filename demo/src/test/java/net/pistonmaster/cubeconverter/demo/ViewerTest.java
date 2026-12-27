@@ -97,6 +97,41 @@ class ViewerTest {
     }
 
     @Test
+    void explicitUniformScaleSkipsAxisExpressionsEvenAtUnitScale() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                 "scripts":{"pre_animation":["v.axis=0;"],"scale":"q.is_sneaking ? 0.5 : 1",
+                   "scaleX":"v.axis=1;return 3;","scaley":2,"scaleZ":4}}}}}
+                """);
+        for (float sneak : new float[]{0, 1}) {
+            var matrix = viewer.draw(0, 0, Map.of("is_sneaking", sneak)).poses().get("geometry.test")[0];
+            float expected = sneak == 0 ? 1 : .5f;
+            assertEquals(expected, matrix[0]);
+            assertEquals(expected, matrix[5]);
+            assertEquals(expected, matrix[10]);
+            assertEquals(0, viewer.number("v.axis"));
+        }
+    }
+
+    @Test
+    void scaleReadsPreAnimationThenEvaluatesZyxBeforeTheAnimationTracks() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                 "animations":{"move":"animation.move"},"scripts":{"pre_animation":["v.n=1;"],
+                   "scaleX":"v.n=v.n+1;return v.n;","scaley":"v.n=v.n+1;return v.n;",
+                   "scaleZ":"v.n=v.n+1;return v.n;","animate":["move"]}}}},
+                 "clips":{"animation.move":{"loop":true,"bones":{"arm":{"position":[0,"v.n",0]}}}}}
+                """);
+        var matrix = viewer.draw(0, 0, Map.of()).poses().get("geometry.test")[0];
+        assertEquals(4, matrix[0]);
+        assertEquals(3, matrix[5]);
+        assertEquals(2, matrix[10]);
+        assertEquals(12, matrix[13]);
+    }
+
+    @Test
     void controllerEntryAndExitKeepBranchesAndTemporariesTogether() {
         var viewer = actorViewer();
         viewer.actor("""
