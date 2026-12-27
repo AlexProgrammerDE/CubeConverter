@@ -34,6 +34,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -150,6 +151,11 @@ public final class MoLangEngine {
 
         /** The member, or {@code null} when {@link #has} is false. */
         Value value(int slot);
+
+        /** The member if it is an object. Slot storage can check for nested fields without boxing a number. */
+        default ObjectValue object(final int slot) {
+            return this.value(slot) instanceof ObjectValue object ? object : null;
+        }
 
         /** Stores a member with the same rules as {@link #set(String, Value)}. */
         boolean set(int slot, Value value);
@@ -538,7 +544,7 @@ public final class MoLangEngine {
     }
 
     /**
-     * Temporary variables in fixed slots. They keep {@link MutableObjectBinding}'s exact-name rules, and names
+     * Temporary variables in fixed slots. They keep {@link MutableObjectBinding}'s case-insensitive names, and keys
      * beyond the registry's bound use its map.
      */
     static final class Temporaries extends MutableObjectBinding implements SlottedMembers {
@@ -548,7 +554,7 @@ public final class MoLangEngine {
 
         @Override
         public ObjectProperty getProperty(final String name) {
-            final int slot = NAMES.find(name);
+            final int slot = NAMES.find(name.toLowerCase(Locale.ROOT));
             if (slot < 0) {
                 return super.getProperty(name);
             }
@@ -558,13 +564,13 @@ public final class MoLangEngine {
 
         @Override
         public boolean set(final String name, final Value value) {
-            final int slot = NAMES.index(name);
+            final int slot = NAMES.index(name.toLowerCase(Locale.ROOT));
             return slot < 0 ? super.set(name, value) : this.set(slot, value);
         }
 
         @Override
         public int memberSlot(final String name) {
-            return NAMES.index(name);
+            return NAMES.index(name.toLowerCase(Locale.ROOT));
         }
 
         @Override
@@ -585,6 +591,11 @@ public final class MoLangEngine {
         @Override
         public Value value(final int slot) {
             return this.slots.value(slot);
+        }
+
+        @Override
+        public ObjectValue object(final int slot) {
+            return this.slots.object(slot);
         }
 
         @Override

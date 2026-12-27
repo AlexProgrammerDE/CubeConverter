@@ -86,6 +86,12 @@ public final class MoLangSlots {
         return member != null && member.getAsBoolean();
     }
 
+    /** The object stored in a slot, or {@code null} for a number, another kind of value or an empty slot. */
+    public ObjectValue object(final int slot) {
+        final Value value = this.member(slot);
+        return value != NUMBER && value instanceof ObjectValue object ? object : null;
+    }
+
     /** The member, or {@code null} for an empty slot. */
     public Value value(final int slot) {
         final Value member = this.member(slot);

@@ -25,6 +25,7 @@ import net.pistonmaster.cubeconverter.molang.parser.ast.FloatExpression;
 import com.google.gson.JsonParser;
 import net.pistonmaster.cubeconverter.molang.runtime.Scope;
 import net.pistonmaster.cubeconverter.molang.runtime.value.MutableObjectBinding;
+import net.pistonmaster.cubeconverter.molang.runtime.value.ObjectValue;
 import net.pistonmaster.cubeconverter.molang.runtime.value.Function;
 import net.pistonmaster.cubeconverter.molang.runtime.value.Value;
 
@@ -367,6 +368,65 @@ class MoLangEngineTest {
             }
         }
         assertFalse(fixture.getAsJsonArray("cases").isEmpty());
+    }
+
+    @Test
+    void memberAccessRequiresANameAndQueryResultsCanBeStoredFirst() throws Exception {
+        for (String invalid : List.of("q.bone_origin('arm').x", "(q.bone_origin('arm')).x",
+                "(v.origin).x", "(v.a ? v.left : v.right).x", "math.abs(1).x")) {
+            assertThrows(ParseException.class, () -> MoLangParser.parse(invalid), invalid);
+        }
+        final Scope scope = scope();
+        final var query = new MutableObjectBinding();
+        final var origin = new MutableObjectBinding();
+        origin.set("x", Value.of(3));
+        query.set("bone_origin", (Function<Object>) (ctx, args) -> origin);
+        scope.set("q", query);
+        assertEquals(3F, MoLangEngine.eval(scope, "t.origin=q.bone_origin('arm');return t.origin.x;").getAsNumber());
+    }
+
+    @Test
+    void createsNestedFieldsAndCopiesTheEntireValueOnAssignment() throws Exception {
+        final var script = MoLangEngine.parse("v.origin=8; v.origin.X=3; v.origin.child.y=2; "
+                + "v.copy.old=9; v.copy=variable.origin; v.copy.x=4; v.copy.child.y=5; "
+                + "v.origin=6; v.origin.child=7; "
+                + "return v.origin.x==3 && v.origin.child.y==2 && v.origin==6 && v.origin.child==7 "
+                + "&& v.copy==8 && v.copy.X==4 && v.copy.child.y==5 && (v.copy.old??1)==1;");
+        assertEquals(1, MoLangEngine.eval(scope(), script).getAsNumber());
+        assertEquals(1, MoLangEngine.eval(scope(), new ArrayList<>(script)).getAsNumber());
+    }
+
+    @Test
+    void copiesTemporarySubtreesAndKeepsMissingReadsDistinctFromEmptyParents() throws Exception {
+        final var group = MoLangEngine.createEvaluation(scope());
+        group.eval("temp.Location.Vector.X=3; t.location.vector.y=2; v.saved=t.location.vector;");
+        group.eval("t.location.vector.x=5; v.saved.parent=v.saved; v.saved.x=8;");
+        assertEquals(3, group.eval("v.saved.parent.x").getAsNumber());
+        assertEquals(2, group.eval("v.saved.y").getAsNumber());
+        assertEquals(5, group.eval("t.LOCATION.vector.x").getAsNumber());
+        assertEquals(0, group.eval("v.saved??9").getAsNumber());
+        assertEquals(0, group.eval("v.saved?1:0").getAsNumber());
+        assertEquals(9, group.eval("v.saved.absent.x??9").getAsNumber());
+        group.eval("v.untouched.x=t.missing; v.untouched=7;");
+        assertEquals(9, group.eval("v.untouched??9").getAsNumber());
+        group.eval("v.source='test'; v.source.id=5; v.saved=v.source;");
+        assertEquals("test", group.eval("v.saved").getAsString());
+        assertEquals(5, group.eval("v.saved.id").getAsNumber());
+        assertEquals(9, group.eval("v.saved.x??9").getAsNumber());
+    }
+
+    @Test
+    void writesThroughBoundObjectsAndRespectsTheirWriteProtection() throws Exception {
+        final Scope scope = scope();
+        final MutableObjectBinding host = new MutableObjectBinding();
+        ((ObjectValue) scope.get("v")).set("host", host);
+        MoLangEngine.eval(scope, "v.host.x=3; v.host.child.y=4;");
+        assertEquals(3, host.get("x").getAsNumber());
+        assertEquals(4, MoLangEngine.eval(scope, "v.host.child.y").getAsNumber());
+        host.block();
+        MoLangEngine.eval(scope, "v.host.x=5; v.host.child.y=6;");
+        assertEquals(3, host.get("x").getAsNumber());
+        assertEquals(4, MoLangEngine.eval(scope, "v.host.child.y").getAsNumber());
     }
 
     @Test
