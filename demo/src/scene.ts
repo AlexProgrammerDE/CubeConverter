@@ -154,30 +154,50 @@ function surface(
   url: string | undefined,
   unlit: boolean,
   overlay: boolean,
-  ready: () => void,
+  textures: T.TextureLoader,
 ) {
   const flags = preview.materials[id];
   const features = [...(flags?.defines ?? []), ...(flags?.states ?? [])].join(" ").toLowerCase();
-  const map = url ? new T.TextureLoader().load(url, ready) : null;
+  const map = url ? textures.load(url) : null;
   if (map) {
     map.colorSpace = T.SRGBColorSpace;
     map.magFilter = map.minFilter = T.NearestFilter;
     map.wrapS = map.wrapT = T.RepeatWrapping;
   }
   const hints = flags ? features : id.toLowerCase();
-  const custom = !!(flags?.blendSource || flags?.blendDestination);
-  const translucent = overlay || custom || /blending|translucent|alphablend/.test(hints);
+  const additive = !flags && /^(?:charged_creeper|wither_boss_armor)$/.test(hints);
+  const windCharge = !flags && hints === "breeze_wind_charge";
+  const custom = additive || windCharge || !!(flags?.blendSource || flags?.blendDestination);
+  const blended = custom || /blending|translucent|alphablend/.test(hints)
+    || (!flags && (hints === "entity_custom" || hints === "breeze_wind"));
+  const translucent = overlay || blended;
+  // Color masks keep every nonzero sample. Plain cutouts start at 128/255.
+  const cutout = flags
+    ? flags.defines.includes("ALPHA_TEST")
+    : /^entity_alphatest(?:_|$)/.test(hints) || hints === "armor_stand";
+  const mask = flags
+    ? flags.defines.includes("USE_COLOR_MASK") || flags.defines.includes("MULTI_COLOR_TINT")
+    : /change_color|multicolor_tint/.test(hints);
+  const opaque = flags
+    ? !features.includes("alpha_test")
+    : /^entity(?:_nocull|_change_color)?$/.test(hints);
+  let alphaTest = translucent ? 0.001 : 0.1;
+  // A blended material can inherit ALPHA_TEST. Blending still uses samples below 128.
+  if (blended) alphaTest = 0;
+  else if (cutout && mask) alphaTest = 0.001;
+  else if (cutout && !hints.includes("emissive")) alphaTest = 0.5;
+  else if (opaque && !overlay) alphaTest = 0;
   const Material =
     unlit || /emissive|unlit/.test(hints) ? T.MeshBasicMaterial : T.MeshLambertMaterial;
   const material = new Material({
     map,
     transparent: translucent,
-    alphaTest: translucent ? 0.001 : 0.1,
+    alphaTest,
     depthWrite: !translucent && !features.includes("disabledepthwrite"),
     side: /disableculling|double_side/.test(hints) ? T.DoubleSide : T.FrontSide,
     blending: custom ? T.CustomBlending : T.NormalBlending,
-    blendSrc: factors[flags?.blendSource ?? ""] ?? T.SrcAlphaFactor,
-    blendDst: factors[flags?.blendDestination ?? ""] ?? T.OneMinusSrcAlphaFactor,
+    blendSrc: additive ? T.OneFactor : factors[flags?.blendSource ?? ""] ?? T.SrcAlphaFactor,
+    blendDst: additive || windCharge ? T.OneFactor : factors[flags?.blendDestination ?? ""] ?? T.OneMinusSrcAlphaFactor,
     depthTest: !features.includes("disabledepthtest"),
     depthFunc: depth[flags?.depthFunction ?? ""] ?? T.LessEqualDepth,
     polygonOffset: true,
@@ -218,7 +238,7 @@ function shade(material: Surface, layer: Layer, frame: Frame) {
   }
 }
 
-function modelGroup(root: T.Group, preview: Preview, draw: () => void, unlit = false) {
+function modelGroup(root: T.Group, preview: Preview, textures: T.TextureLoader, unlit = false) {
   const overrides = new Map<string, string>();
   let signature = "",
     wire = false,
@@ -274,7 +294,7 @@ function modelGroup(root: T.Group, preview: Preview, draw: () => void, unlit = f
                   face ?? texture ?? (path ? undefined : preview.fallback),
                   unlit || layer.unlit,
                   pass > 0 || l > 0,
-                  draw,
+                  textures,
                 );
                 material.wireframe = wire;
                 entry = { material, layer: l };
@@ -389,7 +409,14 @@ export function mount(canvas: HTMLCanvasElement, preview: Preview, initial: Fram
   const draw = () => {
     if (!disposed) renderer.render(scene, camera);
   };
-  const base = modelGroup(root, preview, draw);
+  // Track this canvas independently of other previews and any previous mount.
+  const loading = new T.LoadingManager(() => {
+    if (!disposed) canvas.setAttribute("aria-busy", "false");
+  }, draw);
+  loading.onStart = () => canvas.setAttribute("aria-busy", "true");
+  canvas.setAttribute("aria-busy", "false");
+  const textures = new T.TextureLoader(loading);
+  const base = modelGroup(root, preview, textures);
   let attached: ReturnType<typeof modelGroup> | undefined;
   let grip = 0,
     itemActive = true,
@@ -648,7 +675,7 @@ export function mount(canvas: HTMLCanvasElement, preview: Preview, initial: Fram
       slot = itemSlot;
       attached?.clear();
       attached = part
-        ? modelGroup(equipment, part, draw, preview.options.heldItemIgnoresLighting)
+        ? modelGroup(equipment, part, textures, preview.options.heldItemIgnoresLighting)
         : undefined;
       position(latest, base.update(latest));
       draw();
@@ -682,6 +709,7 @@ export function mount(canvas: HTMLCanvasElement, preview: Preview, initial: Fram
     },
     dispose() {
       disposed = true;
+      canvas.removeAttribute("aria-busy");
       observer.disconnect();
       controls.dispose();
       renderer.resetState();
