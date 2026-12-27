@@ -6,7 +6,7 @@ export interface Model {
   variant(doc: string, index: number): void;
   follow(enabled: boolean): void;
   options(): string;
-  meshAliases(): string;
+  meshTextures(): string;
   itemBone(slot: string, firstPerson: boolean): string;
   bindings(): string;
   compose(doc: string, index: number, parent: string): void;

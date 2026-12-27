@@ -80,9 +80,9 @@ export async function prepare(
         java.compose(part.doc, part.index, parent);
       }
     }
-    const aliases: string[] = JSON.parse(java.meshAliases());
-    for (const alias of aliases) {
-      const path = follow && data?.textures?.[alias];
+    const aliases: Record<string, string> = JSON.parse(java.meshTextures());
+    for (const [alias, binding] of Object.entries(aliases)) {
+      const path = follow && binding;
       const url = manual
         ? fallback
         : (textureURL(pack, path || alias) ?? (path ? undefined : fallback));
