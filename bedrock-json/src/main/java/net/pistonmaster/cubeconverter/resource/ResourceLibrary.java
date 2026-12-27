@@ -88,7 +88,7 @@ public final class ResourceLibrary {
             "manifest.json", ResourceDocument.whole("document", "manifest.json"));
 
     private static final List<ResourceDocument> ACTORS = List.of(
-            ResourceDocument.actor("minecraft:client_entity"), ResourceDocument.actor("minecraft:attachable"));
+            ActorDocument.discovery("minecraft:client_entity"), ActorDocument.discovery("minecraft:attachable"));
 
     private static final List<ResourceDocument> SECTIONS = List.of(
             ResourceDocument.named("animations"), ResourceDocument.named("animation_controllers"),
