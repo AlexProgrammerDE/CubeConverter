@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import net.pistonmaster.cubeconverter.animation.Expression;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -75,6 +76,60 @@ class ParticleComponentsTest {
                 """).getAsJsonObject());
         assertEquals(List.of("0", "1", "1.0"), events.timeline().stream().map(ParticleEvents.Timed::key).toList());
         assertEquals(List.of("second"), events.timeline().get(2).names());
+    }
+
+    @Test void keepsEmitterEventsSeparateFromParticleEvents() {
+        var components = new ParticleComponents(json("""
+                {"minecraft:emitter_lifetime_events":{"creation_event":["start","pulse"],"expiration_event":"end",
+                    "timeline":{"10":"last","2":["early","next"],"2.0":"duplicate"}},
+                 "minecraft:particle_lifetime_events":{"creation_event":"spawn","expiration_event":["fade","smoke"]}}
+                """));
+        var emitter = components.emitterEvents().lifetime();
+        assertEquals(List.of("start", "pulse"), emitter.creation());
+        assertEquals(List.of("end"), emitter.expiration());
+        assertEquals(List.of(new ParticleEvents.Timed("2", 2, List.of("early", "next")),
+                new ParticleEvents.Timed("10", 10, List.of("last"))), emitter.timeline());
+        assertEquals(List.of("spawn"), components.particleEvents().creation());
+        assertEquals(List.of("fade", "smoke"), components.particleEvents().expiration());
+    }
+
+    @Test void fixedDistancesExcludeTheUpperBoundaryAndIntervalsIncludeIt() {
+        var emitter = new ParticleComponents(json("""
+                {"minecraft:emitter_lifetime_events":{
+                  "travel_distance_events":{"2":"at_two","1.5":["first","second"],"0":"start"},
+                  "looping_travel_distance_events":[{"distance":0.25,"effects":["pulse","spark"]},
+                                                     {"distance":2,"effects":"repeat"}]}}
+                """)).emitterEvents();
+        var fired = new ArrayList<String>();
+        emitter.travel(0, 2, false, fired::addAll);
+        assertEquals(List.of("start", "first", "second", "pulse", "spark", "repeat"), fired);
+        fired.clear();
+        emitter.travel(2, 2, false, fired::addAll);
+        emitter.travel(2, 2.1F, false, fired::addAll);
+        emitter.travel(2.1F, 5, true, fired::addAll);
+        assertEquals(List.of("at_two"), fired);
+    }
+
+    @Test void travelKeysUseNumericPrefixesAndTheFirstSpellingForEqualDistances() {
+        var emitter = new ParticleComponents(json("""
+                {"minecraft:emitter_lifetime_events":{"travel_distance_events":{
+                  "10":"last","2.00":"duplicate","2":"second","1.2e-1blocks":"early","invalid":"start"}}}
+                """)).emitterEvents();
+        var fired = new ArrayList<String>();
+        emitter.travel(0, 11, false, fired::addAll);
+        assertEquals(List.of("start", "early", "second", "last"), fired);
+    }
+
+    @Test void invalidEmitterTriggersReportTheComponentAndEntry() {
+        var malformed = new ParticleComponents(json("""
+                {"minecraft:emitter_lifetime_events":{"looping_travel_distance_events":[
+                  {"distance":1,"effects":"one"},{"distance":"two","effects":"two"}]}}
+                """));
+        var error = assertThrows(IllegalArgumentException.class, malformed::emitterEvents);
+        assertTrue(error.getMessage().contains("minecraft:emitter_lifetime_events.looping_travel_distance_events[1].distance"));
+        assertThrows(IllegalArgumentException.class, () -> new ParticleComponents(json("""
+                {"minecraft:emitter_lifetime_events":{"travel_distance_events":{"NaN":"invalid"}}}
+                """)).emitterEvents());
     }
 
     @Test void durationAndExpressionCoexistButTwoDurationsConflict() {
