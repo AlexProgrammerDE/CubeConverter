@@ -17,7 +17,7 @@ export function pairedTexture(pack: Pack, index: number) {
   return pack.textures.findIndex((t) => t.url === url);
 }
 
-async function mask(java: Model, alias: string, url: string) {
+async function mask(java: Model, alias: string, url: string, gray = false) {
   const img = new Image();
   img.src = url;
   await img.decode();
@@ -27,7 +27,7 @@ async function mask(java: Model, alias: string, url: string) {
   ctx.drawImage(img, 0, 0);
   const pixels = ctx.getImageData(0, 0, width, height).data;
   let mask = "";
-  for (let i = 3; i < pixels.length; i += 4) mask += String.fromCharCode(pixels[i]);
+  for (let i = gray ? 0 : 3; i < pixels.length; i += 4) mask += String.fromCharCode(pixels[i]);
   java.texture(alias, width, height, mask);
 }
 
@@ -41,6 +41,7 @@ export async function prepare(
   composition?: { index: number; parent: string }[],
 ) {
   const entry = pack.models[index];
+  const singleChannel = pack.javaModels?.has(entry.label) ? undefined : pack.singleChannel;
   const java = new Viewer(entry.doc, entry.index);
   if (pack.settings) java.packSettings(JSON.stringify(pack.settings));
   const actor = actorFor(pack, index);
@@ -86,7 +87,7 @@ export async function prepare(
       const url = manual
         ? fallback
         : (textureURL(pack, path || alias) ?? (path ? undefined : fallback));
-      if (url) await mask(java, alias, url);
+      if (url) await mask(java, alias, url, singleChannel?.has(url));
     }
     scenes.push(JSON.parse(java.scene()));
   }
@@ -110,7 +111,7 @@ export async function prepare(
       depthFunction?: string;
     }
   > = JSON.parse(java.materials());
-  return { java, scenes, options, data, pack, materials, fallback, follow: follow && automatic };
+  return { java, scenes, options, data, pack, materials, fallback, singleChannel, follow: follow && automatic };
 }
 
 export type Preview = Awaited<ReturnType<typeof prepare>>;

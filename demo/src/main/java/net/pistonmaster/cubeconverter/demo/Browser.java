@@ -42,6 +42,7 @@ public final class Browser {
         JSMapLike<JSObject> result = JSObjects.createWithoutProto();
         result.set("width", JSNumber.valueOf(image.width()));
         result.set("height", JSNumber.valueOf(image.height()));
+        result.set("channels", JSNumber.valueOf(image.channels()));
         result.set("argb", Int32Array.fromJavaArray(image.argb()));
         return result;
     }

@@ -144,6 +144,81 @@ test("pack textures resolve JPEG extensions without guessing another directory",
   }
 });
 
+test("only single-channel textures use intensity for opacity and mesh extrusion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?example=pip");
+  const json = (value: unknown) => strToU8(JSON.stringify(value));
+  const image = (data: string) => Buffer.from(data, "base64");
+  // Each image is black. The keyed PNG makes gray 128 transparent, and the palette is RGB.
+  const keys = ["gray", "keyed", "gray", "palette", "tga", "keyed", "jpeg"];
+  const files = zipSync({
+    "textures/gray.png": image("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="),
+    "textures/keyed.png": image("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAAAnRSTlMAgJsrThgAAAAKSURBVHicY2AAAAACAAFIr6RxAAAAAElFTkSuQmCC"),
+    "textures/palette.png": image("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAABlBMVEUAAAD///+l2Z/dAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="),
+    "textures/tga.tga": new Uint8Array([0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 8, 32, 0]),
+    "textures/jpeg.jpg": image(
+      "/9j/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcp" +
+        "LDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAAQABABAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgED" +
+        "AwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RF" +
+        "RkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJ" +
+        "ytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/APn+iiiv/9k=",
+    ),
+    // A black and a white sample should extrude one voxel.
+    "textures/icon.png": image("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAAAAADRSSBWAAAAC0lEQVR4nGNg+A8AAQIBAEK+vGgAAAAASUVORK5CYII="),
+    "shape.json": json({
+      format_version: "1.21.0",
+      "minecraft:geometry": [{
+        description: { identifier: "geometry.gray", texture_width: 2, texture_height: 1 },
+        bones: [
+          { name: "body", cubes: [{ origin: [-2, 0, -2], size: [4, 4, 4], uv: [0, 0] }] },
+          { name: "sprite", texture_meshes: [{ texture: "icon" }] },
+        ],
+      }],
+    }),
+    "actor.json": json({
+      "minecraft:client_entity": {
+        description: {
+          identifier: "test:gray",
+          geometry: { default: "geometry.gray" },
+          textures: Object.fromEntries([...keys, "icon"].map((key) => [key, "textures/" + key])),
+          materials: { default: "entity_alphatest" },
+          render_controllers: ["controller.render.gray"],
+        },
+      },
+    }),
+    "render.json": json({
+      render_controllers: {
+        "controller.render.gray": {
+          geometry: "Geometry.default",
+          arrays: { textures: { "Array.images": keys.map((key) => "Texture." + key) } },
+          part_visibility: [{ body: "q.variant != 0" }, { sprite: "0" }],
+          textures: ["Array.images[q.variant]"],
+          materials: [{ "*": "Material.default" }],
+        },
+      },
+    }),
+  });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "gray.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(files),
+  });
+  const canvas = page.locator("canvas");
+  const layers = page.getByLabel("Rendered layers");
+  await expect(layers).toContainText("textures/gray");
+  await page.getByRole("button", { name: "Actor inputs" }).click();
+  await expect(canvas).toHaveAttribute("aria-busy", "false");
+  const empty = await canvas.screenshot();
+  for (const key of keys.slice(1)) {
+    await page.getByRole("slider", { name: "Variant" }).press("ArrowRight");
+    await expect(layers).toContainText("textures/" + key);
+    const hidden = key !== "keyed" && key !== "palette";
+    await expect(canvas).toHaveAttribute("aria-busy", "false");
+    expect((await canvas.screenshot()).equals(empty), key).toBe(hidden);
+  }
+  await expect(page.locator("small")).toContainText("2 cubes");
+});
+
 function armViewer() {
   return new Viewer(
     JSON.stringify({
@@ -1523,11 +1598,25 @@ test("the viewer resolves atlas aliases and skips zero-weight sound samples", ()
 });
 
 test("entity materials apply the Bedrock alpha cutoff to the selected texture", async ({ page }) => {
+  await page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype;
+    const parameter = gl.getParameter;
+    gl.getParameter = function (id) {
+      return id === this.MAX_TEXTURE_SIZE ? 4096 : parameter.call(this, id);
+    };
+    const storage = gl.texStorage2D;
+    gl.texStorage2D = function (...args) {
+      const [, , , width, height] = args;
+      if (width >= 4096 && this.canvas instanceof HTMLCanvasElement)
+        this.canvas.dataset.uploadSize = width + "x" + height;
+      storage.apply(this, args);
+    };
+  });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?example=pip");
   const json = (value: unknown) => strToU8(JSON.stringify(value));
-  const pixel = (alpha: number) =>
-    new Uint8Array([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 40, 0, 0, 255, alpha]);
+  const pixel = (alpha: number, red = 255, blue = 0) =>
+    new Uint8Array([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 40, blue, 0, red, alpha]);
   const cases: [string, string, boolean, string?][] = [
     ["low", "entity_alphatest", false], // Hidden by part_visibility for the reference image.
     ["high", "entity_alphatest", true],
@@ -1535,7 +1624,7 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
     ["faint", "entity", true],
     ["low", "custom_cutout", false],
     ["faint", "entity_alphatest_change_color", true],
-    ["zero", "entity_nocull", true],
+    ["zero", "entity_nocull", true, "entity"],
     ["faint", "custom_tint", true],
     ["zero", "custom_tint", false],
     ["low", "armor_stand", false],
@@ -1550,12 +1639,36 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
     ["faint", "wither_boss_armor", true, "custom_additive"],
     ["low", "custom_charge", true],
     ["low", "breeze_wind_charge", true, "custom_charge"],
+    ["transparent_red", "entity", true, "entity"],
+    ["purple", "entity", true],
+    ["faint_purple", "entity_nocull", true, "entity"],
+    ["wide_purple", "entity_nocull", true, "entity"],
+    ["png_purple", "entity", true, "entity"],
+    ["control", "entity", true],
+    ["colored", "entity_nocull", true, "entity"],
   ];
+  const wide = Buffer.alloc(18 + 8192 * 2 * 4);
+  wide.set(pixel(1, 92, 77));
+  wide.writeUInt16LE(8192, 12);
+  wide.writeUInt16LE(2, 14);
+  wide.fill(Buffer.from([77, 0, 92, 1]), 18);
   const files = zipSync({
+    "textures/wide_purple.tga": wide,
     "textures/low.tga": pixel(127),
     "textures/high.tga": pixel(128),
     "textures/faint.tga": pixel(1),
     "textures/zero.tga": pixel(0),
+    // Matching red/green and blue/yellow rows. Only the TGA uses low alpha.
+    "textures/control.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAF0lEQVR4nGP4z8DwHwwZGP7///+f4T8AR8oI+P1do8oAAAAASUVORK5CYII=", "base64"),
+    "textures/colored.tga": new Uint8Array([
+      0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 40,
+      0, 0, 255, 0, 0, 255, 0, 1, 255, 0, 0, 2, 0, 255, 255, 3,
+    ]),
+    "textures/purple.tga": pixel(255, 92, 77),
+    "textures/faint_purple.tga": pixel(1, 92, 77),
+    // RGBA PNGs with (255,0,0,0) and (92,0,77,1).
+    "textures/transparent_red.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DAAAAEAQEARwbK3gAAAABJRU5ErkJggg==", "base64"),
+    "textures/png_purple.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOIYfBlBAACEACr9nYmIAAAAABJRU5ErkJggg==", "base64"),
     "model.json": json({
       format_version: "1.12.0",
       "minecraft:geometry": [{
@@ -1627,4 +1740,5 @@ test("entity materials apply the Bedrock alpha cutoff to the selected texture", 
     if (reference) expect.soft(frame.equals(frames.get(reference)!), material + " matches " + reference).toBe(true);
     frames.set(material, frame);
   }
+  expect(await canvas.getAttribute("data-upload-size")).toBe("4096x1");
 });
