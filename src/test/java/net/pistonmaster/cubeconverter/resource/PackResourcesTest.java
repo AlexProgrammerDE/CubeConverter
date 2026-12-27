@@ -1029,6 +1029,70 @@ class PackResourcesTest {
     }
 
     @Test
+    void actorArrayItemsResolveOnlyResourceNamesAndDoNotWriteToTheSelectionScope() throws Exception {
+        var pack = resources(PackFiles.of(Map.of("entity/pig.json", bytes("""
+                {"minecraft:client_entity":{"description":{"identifier":"pig","geometry":{"body":"geometry.pig"},
+                 "textures":{"skin":"textures/pig","other":"textures/other"},"materials":{"lit":"entity","dim":"flat"},
+                 "render_controllers":["controller.render.pig"]}}}
+                """), "render_controllers/pig.json", bytes("""
+                {"format_version":"1.8.0","render_controllers":{"controller.render.pig":{
+                 "arrays":{"geometries":{"Array.parts":["Geometry.body","v.side=1;return Geometry.body;"]},
+                           "materials":{"Array.parts":["Material.lit","v.side=1;return Material.dim;"]},
+                           "textures":{"Array.parts":[" Texture.skin ","v.side=1;return Texture.other;"]}},
+                 "geometry":"Array.parts[0]","textures":["Array.parts[v.side??0]"],
+                 "materials":[{"*":"(v.side??0)?Material.dim:Array.parts[0]"}]}}}
+                """))));
+        var scope = Scope.standard();
+        var context = new ActorRenderContext(pack.entities().get("minecraft:pig"), new MoLangEngine.CompiledExpressions(), scope);
+        var selected = context.evaluate(scope, pack.renderControllers(), true, (name, error) -> fail(error)).get(0);
+        assertEquals("geometry.pig", selected.geometry());
+        assertEquals(List.of("textures/pig"), selected.textures());
+        assertEquals("entity", selected.materials().get("*"));
+    }
+
+    @Test
+    void readOnlyTextureAndLayerSelectorsRunBeforeLightWrites() throws Exception {
+        var pack = resources(PackFiles.of(Map.of("entity/pig.json", bytes("""
+                {"minecraft:client_entity":{"description":{"identifier":"pig","geometry":{"body":"geometry.pig"},
+                 "textures":{"skin":"textures/pig","other":"textures/other"},
+                 "render_controllers":["controller.render.pig",{"controller.render.coat":"!(v.lit??0)"}]}}}
+                """), "render_controllers/pig.json", bytes("""
+                {"format_version":"1.8.0","render_controllers":{
+                  "controller.render.pig":{"geometry":"Geometry.body","light_color_multiplier":"v.lit=1;return 0.5;",
+                  "textures":["(v.lit??0) ? Texture.other : Texture.skin"]},
+                  "controller.render.coat":{"geometry":"Geometry.body","textures":["Texture.other"]}}}
+                """))));
+        var scope = Scope.standard();
+        var context = new ActorRenderContext(pack.entities().get("minecraft:pig"), new MoLangEngine.CompiledExpressions(), scope);
+        var selected = context.evaluate(scope, pack.renderControllers(), true, (name, error) -> fail(error));
+        assertEquals(2, selected.size());
+        assertEquals(List.of("textures/pig"), selected.get(0).textures());
+        assertEquals(.5F, selected.get(0).lightMultiplier());
+        assertEquals(List.of("textures/other"), selected.get(1).textures());
+    }
+
+    @Test
+    void shadedActorReadsGeometryThenLightThenTexturesThenMaterials() throws Exception {
+        var pack = resources(PackFiles.of(Map.of("entity/pig.json", bytes("""
+                {"minecraft:client_entity":{"description":{"identifier":"pig","geometry":{"body":"geometry.pig"},
+                 "textures":{"skin":"textures/pig","other":"textures/other"},"materials":{"lit":"entity","dim":"flat"},
+                 "render_controllers":["controller.render.pig"]}}}
+                """), "render_controllers/pig.json", bytes("""
+                {"format_version":"1.8.0","render_controllers":{"controller.render.pig":{
+                 "geometry":"v.stage=1;return Geometry.body;",
+                 "light_color_multiplier":"v.stage=v.stage+1;return v.stage;",
+                 "textures":["v.stage=v.stage+1;return v.stage==3 ? Texture.skin : Texture.other;"],
+                 "materials":[{"*":"v.stage==3 ? Material.lit : Material.dim"}]}}}
+                """))));
+        var scope = Scope.standard();
+        var context = new ActorRenderContext(pack.entities().get("minecraft:pig"), new MoLangEngine.CompiledExpressions(), scope);
+        var selected = context.evaluate(scope, pack.renderControllers(), true, (name, error) -> fail(error)).get(0);
+        assertEquals(2, selected.lightMultiplier());
+        assertEquals(List.of("textures/pig"), selected.textures());
+        assertEquals("entity", selected.materials().get("*"));
+    }
+
+    @Test
     void evaluatesControllerConditionsAndIsolatesGeometryAndTextureArrays() throws Exception {
         var pack = resources(PackFiles.of(Map.of("entity/pig.json", bytes("""
                 {"minecraft:client_entity":{"description":{"identifier":"pig","geometry":{"body":"geometry.pig"},

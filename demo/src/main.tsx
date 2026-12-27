@@ -115,7 +115,7 @@ function App() {
   const [session, setSession] = useState<{
     java: Model;
     preview: Preview;
-    setup?: string;
+    setup?: { scripts: string; slot: string };
     item?: { part: Preview; actor: ReturnType<typeof actorFor> };
     scenes: Scene[];
     display: Display;
@@ -242,7 +242,8 @@ function App() {
       setState(pose.state);
       setLayer(display.summary());
       setEvent(effectLabel(pose));
-      setSession({ preview, java, scenes, display, duration, sampled });
+      const setup = { scripts: "[]", slot: "" };
+      setSession({ preview, java, scenes, display, duration, sampled, setup });
       setStatus("");
     }
     start().catch((e) => {
@@ -273,12 +274,14 @@ function App() {
     setBinding("");
     setBound("");
     owner.display.equip(anchor || owner.display.anchors()[0]);
-    function setup(scripts: string) {
-      if ((owner.setup ?? "[]") === scripts) return;
-      owner.setup = scripts;
-      owner.java.equip(scripts);
+    function setup(scripts: string, equippedSlot = "") {
+      if (owner.setup?.scripts === scripts && owner.setup.slot === equippedSlot) return;
+      // A failed sample leaves the viewer and the displayed frame on different slots.
+      owner.setup = undefined;
+      owner.java.equip(scripts, equippedSlot);
       const pose = owner.java.sample(owner.sampled.time, speed, owner.sampled.inputs);
       owner.display.update(pose, owner.sampled.time);
+      owner.setup = { scripts, slot: equippedSlot };
       setLayer(owner.display.summary());
       setState(pose.state);
       setEvent(effectLabel(pose));
@@ -308,7 +311,7 @@ function App() {
         bone && anchors.find((a) => a.toLowerCase() === ("Bone · " + bone).toLowerCase());
       const target = anchor || resolved || anchors[0];
       if (!target) return setup("[]");
-      setup(part.java.setup());
+      setup(part.java.setup(), slot);
       const time = owner.sampled.time;
       const frame = part.java.sample(
         time,

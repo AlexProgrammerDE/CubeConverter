@@ -3,6 +3,7 @@ package net.pistonmaster.cubeconverter.demo;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
 
@@ -424,6 +425,382 @@ class ViewerTest {
                 """));
     }
 
+    private Viewer renderedActor(String scale, String condition, String controller) {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                 "geometry":{"default":"geometry.test"},"textures":{"first":"skin","second":"armor"},
+                 "materials":{"default":"glow"},"render_controllers":[{"controller.render.test":"%s"}],
+                 "animations":{"move":"animation.move"},"scripts":{"pre_animation":["v.n=0;v.pose=0;"],
+                  "scale":"%s","animate":["move"]}}}},
+                 "clips":{"animation.move":{"loop":true,"bones":{"arm":{
+                   "position":[0,"v.pose=1;v.n=v.n*10+4;return v.n;",0]}}}},
+                 "render_controllers":{"controller.render.test":{%s}}}
+                """.formatted(condition, scale, controller));
+        return viewer;
+    }
+
+    @Test
+    void geometryAndRenderConditionsShareThePreAnimationValuesWithEachOther() {
+        var viewer = renderedActor("v.n=1;return 1;", "v.n=v.n*10+2;return v.pose==0;", """
+                "geometry":"v.n=v.n*10+3;return v.pose ? Geometry.missing : Geometry.default;",
+                "textures":["v.pose ? Texture.second : Texture.first"]
+                """);
+        var frame = viewer.draw(0, 0, Map.of());
+        assertEquals(1234, frame.poses().get("geometry.test")[0][13]);
+        assertEquals("geometry.test", frame.layers().getFirst().geometry());
+        assertEquals(List.of("armor"), frame.layers().getFirst().textures());
+    }
+
+    @Test
+    void simpleTextureSelectorsSeeThePreAnimationValueWhileVisibilitySeesTheNewPose() {
+        for (String scale : List.of("1", "return 1;", "v.pose==0", "v.pose>=0", "'='=='='")) {
+            var viewer = renderedActor(scale, "1", """
+                    "geometry":"Geometry.default","textures":["Array.skin[v.pose]"],
+                    "arrays":{"textures":{"Array.skin":["Texture.first","Texture.second"]}},
+                    "part_visibility":[{"arm":"!v.pose"}]
+                    """);
+            var layer = viewer.draw(0, 0, Map.of()).layers().getFirst();
+            assertEquals(List.of("skin"), layer.textures(), scale);
+            assertEquals(List.of("arm"), layer.hidden(), scale);
+        }
+    }
+
+    @Test
+    void assignmentsInRenderSelectorsDelayTextureChoiceEvenWhenTheBranchIsSkipped() {
+        for (String scale : List.of("v.other=1;return 1;", "t.other=0;return 1;", "0?{v.other=1;};return 1;")) {
+            var viewer = renderedActor(scale, "1", """
+                    "geometry":"Geometry.default","textures":["v.pose?Texture.second:Texture.first"]
+                    """);
+            assertEquals(List.of("armor"), viewer.draw(0, 0, Map.of()).layers().getFirst().textures(), scale);
+        }
+        var viewer = renderedActor("1", "1", """
+                "geometry":"Geometry.default","textures":["v.pose?Texture.second:Texture.first"],
+                "materials":[{"*":"v.other=1;return Material.default;"}]
+                """);
+        assertEquals(List.of("armor"), viewer.draw(0, 0, Map.of()).layers().getFirst().textures());
+    }
+
+    @Test
+    void foldedFalseSelectorsDoNotDelayAnotherLayersTextureLookup() {
+        for (String gate : List.of("0.0", "false", "math.abs(0)", "v.pose-v.pose", "1==0", "v.pose==2", "return 0;")) {
+            var viewer = actorViewer();
+            viewer.actor("""
+                    {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                     "geometry":{"default":"geometry.test"},"textures":{"first":"skin","second":"armor"},
+                     "render_controllers":["controller.render.main",{"controller.render.extra":"%s"}],
+                     "animations":{"move":"animation.move"},"scripts":{"pre_animation":["v.pose=0;"],"animate":["move"]}}}},
+                     "clips":{"animation.move":{"loop":true,"bones":{"arm":{"position":[0,"v.pose=1;return 0;",0]}}}},
+                     "render_controllers":{
+                      "controller.render.main":{"geometry":"Geometry.default","textures":["v.pose?Texture.second:Texture.first"]},
+                      "controller.render.extra":{"geometry":"Geometry.default","textures":["v.side=1;return Texture.second;"]}}}
+                    """.formatted(gate));
+            var layers = viewer.draw(0, 0, Map.of()).layers();
+            assertEquals(1, layers.size(), gate);
+            boolean dynamic = gate.equals("v.pose==2") || gate.equals("return 0;");
+            assertEquals(List.of(dynamic ? "armor" : "skin"), layers.getFirst().textures(), gate);
+            assertEquals(0, viewer.number("v.side??0"));
+        }
+    }
+
+    @Test
+    void aFailedRenderExpressionDoesNotRestartTheActorClock() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                 "geometry":{"default":"geometry.test"},"textures":{"first":"skin"},
+                 "animations":{"move":"animation.move"},"scripts":{"animate":["move"]},
+                 "render_controllers":[{"controller.render.test":"q.is_sneaking"}]}}},
+                 "clips":{"animation.move":{"loop":true,"animation_length":10,
+                   "bones":{"arm":{"position":[0,"q.anim_time",0]}}}},
+                 "render_controllers":{"controller.render.test":{"geometry":"Geometry.default",
+                   "textures":["Texture.first"],"light_color_multiplier":"q.health +"}}}
+                """);
+        assertEquals(0, height(viewer, 0, Map.of("is_sneaking", 0F)));
+        assertThrows(UncheckedIOException.class, () -> height(viewer, 1, Map.of("is_sneaking", 1F)));
+        assertEquals(2, height(viewer, 2, Map.of("is_sneaking", 0F)));
+    }
+
+    @Test
+    void aFailedAnimationStillRestartsPlayback() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                 "animations":{"move":"animation.move"},"scripts":{"initialize":["v.starts=(v.starts??0)+1;"],
+                   "animate":[{"move":"q.is_sneaking"}]}}}},
+                 "clips":{"animation.move":{"loop":true,"bones":{"arm":{"position":[0,"q.health +",0]}}}}}
+                """);
+        height(viewer, 0, Map.of("is_sneaking", 0F));
+        assertThrows(UncheckedIOException.class, () -> height(viewer, 1, Map.of("is_sneaking", 1F)));
+        height(viewer, 2, Map.of("is_sneaking", 0F));
+        assertEquals(2, viewer.number("v.starts"));
+    }
+
+    @Test
+    void skippedDrawsStillAdvanceTheActorOnce() {
+        var viewer = renderedActor("1", "0", """
+                "geometry":"Geometry.default","textures":["Texture.first"]
+                """);
+        var frame = viewer.draw(0, 0, Map.of());
+        assertTrue(frame.layers().isEmpty());
+        assertEquals(4, frame.poses().get("geometry.test")[0][13]);
+    }
+
+    @Test
+    void deferredVisibilityReadsEachMatchingBoneButMaterialsRunOnlyOnce() {
+        var viewer = new Viewer("""
+                {"minecraft:geometry":[{"description":{"identifier":"geometry.arms"},
+                 "bones":[{"name":"arm2"},{"name":"arm1"},{"name":"head"}]}]}
+                """, 0);
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                 "geometry":{"default":"geometry.arms"},"textures":{"first":"skin"},
+                 "materials":{"default":"glow"},"render_controllers":["controller.render.test"],
+                 "scripts":{"pre_animation":["v.vis=0;v.mat=0;v.missing=0;"]}}}},
+                 "render_controllers":{"controller.render.test":{
+                  "geometry":"Geometry.default","textures":["Texture.first"],
+                  "part_visibility":[{"arm*":"v.vis=v.vis+1;return v.vis==1;"},{"tail":"v.missing=1;return 0;"}],
+                  "materials":[{"arm*":"v.mat=v.mat+1;return Material.default;"},
+                               {"tail":"v.missing=1;return Material.default;"}]}}}
+                """);
+        var layer = viewer.draw(0, 0, Map.of()).layers().getFirst();
+        assertEquals(List.of("arm2"), layer.hidden());
+        assertEquals("glow", layer.materials().get("arm1"));
+        assertEquals("glow", layer.materials().get("arm2"));
+        assertEquals(2, viewer.number("v.vis"));
+        assertEquals(1, viewer.number("v.mat"));
+        assertEquals(0, viewer.number("v.missing"));
+    }
+
+    @Test
+    void materialWritesFollowVisibleGroupsAcrossDrawsOfTheSameModel() {
+        var viewer = new Viewer("""
+                {"minecraft:geometry":[{"description":{"identifier":"geometry.actor"},"bones":[
+                  {"name":"body"},{"name":"bounds"},{"name":"fixed"},{"name":"marker"},{"name":"posed"}]}]}
+                """, 0);
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:ordered",
+                  "geometry":{"default":"geometry.actor"},"textures":{"first":"skin"},
+                  "materials":{"base":"base","glow":"glow"},
+                  "render_controllers":["controller.render.first","controller.render.second"],
+                  "scripts":{"pre_animation":["v.calls=0;v.hidden=0;"]}}}},
+                 "render_controllers":{
+                  "controller.render.first":{"geometry":"Geometry.default","textures":["Texture.first"],
+                    "materials":[{"*":"v.calls=v.calls+1;return v.calls==1?Material.base:Material.glow;"}]},
+                  "controller.render.second":{"geometry":"Geometry.default","textures":["Texture.first"],
+                    "part_visibility":[{"body":"1"},{"bounds":"1"},{"fixed":"v.test=1;return 1;"},{"marker":"0"}],
+                    "materials":[{"marker":"v.hidden=1;return Material.glow;"}]}}}
+                """);
+        var layers = viewer.draw(0, 0, Map.of()).layers();
+        assertEquals(4, viewer.number("v.calls"));
+        assertEquals(0, viewer.number("v.hidden"));
+        assertEquals("base", layers.getFirst().materials().get("body"));
+        assertEquals("base", layers.getFirst().materials().get("bounds"));
+        assertEquals("glow", layers.getFirst().materials().get("posed"));
+        assertEquals(List.of("marker"), layers.getLast().hidden());
+    }
+
+    @Test
+    void equivalentVisibilityAndMaterialExpressionsShareOneSample() {
+        var viewer = new Viewer("""
+                {"minecraft:geometry":[{"description":{"identifier":"geometry.actor"},"bones":[
+                  {"name":"body"},{"name":"bounds"},{"name":"fixed"},{"name":"marker"},{"name":"posed"},
+                  {"name":"tail"},{"name":"head"},{"name":"left"},{"name":"right"}]}]}
+                """, 0);
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:ordered",
+                  "geometry":{"default":"geometry.actor"},"textures":{"first":"skin"},
+                  "materials":{"base":"base"},"render_controllers":["controller.render.test"],
+                  "scripts":{"pre_animation":["v.calls=0;"]}}}},
+                 "render_controllers":{"controller.render.test":{
+                    "geometry":"Geometry.default","textures":["Texture.first"],
+                    "part_visibility":[{"body":"1"},{"bounds":"1.0"},{"fixed":"true"},{"tail":"math.abs(1)"},{"head":"(1)"},
+                      {"left":"v.name='Hi';return 1;"},{"right":"v.name='HI';return 1;"},
+                      {"marker":"v.check=0;return 1;"},{"posed":"v.CHECK=0;return 1;"}],
+                    "materials":[{"*":"v.calls=v.calls+1;return Material.base;"},
+                      {"bounds":"v.calls=v.calls+1;return Material.base;"}]}}}
+                """);
+        viewer.draw(0, 0, Map.of());
+        assertEquals(4, viewer.number("v.calls"));
+    }
+
+    @Test
+    void overriddenRenderScriptsCannotChangeTheActorOrTheWinningRule() {
+        var viewer = renderedActor("v.draws=0;return 1;", "1", """
+                "geometry":"Geometry.default","textures":["Texture.first"],
+                "part_visibility":[{"arm":"v.draws=v.draws+1;return 1;"},{"*":"v.draws==0"}],
+                "materials":[{"arm":"v.draws=v.draws+1;return Material.default;"},
+                             {"*":"v.draws==0?Material.default:Material.missing"}]
+                """);
+        var layer = viewer.draw(0, 0, Map.of()).layers().getFirst();
+        assertTrue(layer.hidden().isEmpty());
+        assertEquals("glow", layer.materials().get("arm"));
+        assertEquals(0, viewer.number("v.draws"));
+    }
+
+    @Test
+    void forwardParentsAffectVisibilityTraversalWithoutRepeatingMaterialAssignments() {
+        var viewer = new Viewer("""
+                {"minecraft:geometry":[{"description":{"identifier":"geometry.actor"},"bones":[
+                 {"name":"d"},{"name":"e","parent":"b"},{"name":"a","parent":"d"},
+                 {"name":"c","parent":"d"},{"name":"b"}]}]}
+                """, 0);
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:ordered",
+                 "geometry":{"default":"geometry.actor"},"textures":{"first":"skin"},
+                 "materials":{"default":"glow"},"render_controllers":["controller.render.test"],
+                 "scripts":{"pre_animation":["v.vis=0;v.mat=0;"]}}}},
+                 "render_controllers":{"controller.render.test":{
+                  "geometry":"Geometry.default","textures":["Texture.first"],
+                  "part_visibility":[{"a":"v.vis=v.vis*10+1;return 1;"},{"b":"v.vis=v.vis*10+2;return 1;"},
+                                     {"c":"v.vis=v.vis*10+3;return 1;"},{"d":"v.vis=v.vis*10+4;return 1;"},
+                                     {"e":"v.vis=v.vis*10+5;return 1;"}],
+                  "materials":[{"a":"v.mat=v.mat*10+1;return Material.default;"},
+                               {"b":"v.mat=v.mat*10+2;return Material.default;"},
+                               {"c":"v.mat=v.mat*10+3;return Material.default;"},
+                               {"d":"v.mat=v.mat*10+4;return Material.default;"},
+                               {"e":"v.mat=v.mat*10+5;return Material.default;"}]}}}
+                """);
+        viewer.draw(0, 0, Map.of());
+        assertEquals(25431, viewer.number("v.vis"));
+        assertEquals(12534, viewer.number("v.mat"));
+    }
+
+    @Test
+    void visibilityAttachesChildrenOnlyAfterTheirForwardParentJoinsTheTree() {
+        var viewer = new Viewer("""
+                {"minecraft:geometry":[{"description":{"identifier":"geometry.actor"},"bones":[
+                  {"name":"body","parent":"fixed"},{"name":"marker"},{"name":"posed","parent":"fixed"},
+                  {"name":"fixed","parent":"marker"},{"name":"bounds","parent":"fixed"}]}]}
+                """, 0);
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:ordered",
+                  "geometry":{"default":"geometry.actor"},"textures":{"first":"skin"},
+                  "render_controllers":["controller.render.test"],"scripts":{"scale":"v.order=0;return 1;"}}}},
+                 "render_controllers":{"controller.render.test":{
+                  "geometry":"Geometry.default","textures":["Texture.first"],
+                  "part_visibility":[{"body":"v.order=v.order*10+1;return 1;"},
+                    {"bounds":"v.order=v.order*10+2;return 1;"},{"posed":"v.order=v.order*10+3;return 1;"}]}}}
+                """);
+        viewer.draw(0, 0, Map.of());
+        assertEquals(213, viewer.number("v.order"));
+    }
+
+    @Test
+    void readOnlyTexturesLetAllLayersResolveLightBeforeUvAndVisibility() {
+        for (boolean deferred : List.of(false, true)) {
+            var viewer = new Viewer("""
+                    {"minecraft:geometry":[{"description":{"identifier":"geometry.test"},"bones":[{"name":"arm"}]}]}
+                    """, 0);
+            viewer.actor("""
+                    {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:ordered",
+                      "geometry":{"default":"geometry.test"},"textures":{"first":"skin"},
+                      "render_controllers":["controller.render.first","controller.render.second"],
+                      "scripts":{"pre_animation":["v.order=0;"],"scale":"%s"}}}},
+                     "render_controllers":{
+                      "controller.render.first":{"geometry":"Geometry.default","textures":["Texture.first"],
+                        "uv_anim":{"offset":["v.order=v.order*10+1;return 0;",0],"scale":[1,1]},
+                        "overlay_color":{"r":"v.order=v.order*10+5;return 0;","g":0,"b":0,"a":0},
+                        "part_visibility":[{"arm":"v.order=v.order*10+2;return 1;"}]},
+                      "controller.render.second":{"geometry":"Geometry.default","textures":["Texture.first"],
+                        "light_color_multiplier":"v.order=v.order*10+3;return 1;",
+                        "uv_anim":{"offset":["v.order=v.order*10+4;return 0;",0],"scale":[1,1]}}}}
+                    """.formatted(deferred ? "v.write=0;return 1;" : "1"));
+            assertEquals(2, viewer.draw(0, 0, Map.of()).layers().size());
+            assertEquals(deferred ? 15234 : 31542, viewer.number("v.order"));
+        }
+    }
+
+    @Test
+    void arraySlotsDoNotRunScriptsOrExpandOtherArraysBeforeTheIndexIsRead() {
+        var viewer = renderedActor("1", "1", """
+                "geometry":"Geometry.default","textures":["Array.skin[v.pose]"],
+                "arrays":{"textures":{"Array.other":["Texture.first","Texture.first","Texture.first"],
+                           "Array.skin":["Array.other","(Texture.second)","v.side=1;return Texture.first;"]}}
+                """);
+        var layer = viewer.draw(0, 0, Map.of()).layers().getFirst();
+        assertEquals(List.of("armor"), layer.textures());
+        assertEquals(0, viewer.number("v.side??0"));
+    }
+
+    @Test
+    void eagerVisibilityReadsEveryRuleOnceWithoutABoneMatch() {
+        var viewer = renderedActor("1", "1", """
+                "geometry":"Geometry.default","textures":["Texture.first"],
+                "part_visibility":[{"missing":"v.count=(v.count??0)+1;return 1;"}]
+                """);
+        assertTrue(viewer.draw(0, 0, Map.of()).layers().getFirst().hidden().isEmpty());
+        assertEquals(1, viewer.number("v.count"));
+    }
+
+    @Test
+    void damageAndFireTintExpressionsRunOnlyWhileTheEffectIsActive() {
+        var viewer = renderedActor("v.effects=0;return 1;", "1", """
+                "geometry":"Geometry.default","textures":["v.effects ? Texture.second : Texture.first"],
+                "is_hurt_color":{"r":"v.effects=1;return 0.75;"},
+                "on_fire_color":{"a":"v.effects=1;return 0.5;"}
+                """);
+        var calm = viewer.draw(0, 0, Map.of()).layers().getFirst();
+        assertEquals(List.of("skin"), calm.textures());
+        assertTrue(calm.colors().isEmpty());
+        var hurt = viewer.draw(1, 0, Map.of("is_hurt", 1F)).layers().getFirst();
+        assertEquals(.75F, hurt.colors().get("is_hurt_color").red());
+        assertFalse(hurt.colors().containsKey("on_fire_color"));
+        var burning = viewer.draw(2, 0, Map.of("is_hurt", 0F, "is_on_fire", 1F)).layers().getFirst();
+        assertEquals(.5F, burning.colors().get("on_fire_color").alpha());
+        assertFalse(burning.colors().containsKey("is_hurt_color"));
+    }
+
+    @Test
+    void readOnlySelectionSkipsBaseColorWritesButStillSamplesTheOverlay() {
+        var viewer = renderedActor("1", "1", """
+                "geometry":"Geometry.default","textures":["Texture.first"],
+                "color":{"r":"v.writes=1;return 0;"},
+                "overlay_color":{"g":"v.overlay=(v.overlay??0)+1;return 0.25;"}
+                """);
+        var layer = viewer.draw(0, 0, Map.of()).layers().getFirst();
+        assertEquals(.25F, layer.colors().get("overlay_color").green());
+        assertEquals(1, viewer.number("v.overlay"));
+        assertEquals(0, viewer.number("v.writes??0"));
+    }
+
+    @Test
+    void deferredSelectionSeesTwoCompleteColorSamplesAfterTheOverlay() {
+        var viewer = renderedActor("v.step=0;return 1;", "1", """
+                "geometry":"Geometry.default",
+                "color":{"r":"v.step=v.step*10+2;return 1;","a":"v.step=v.step*10+3;return 1;"},
+                "overlay_color":{"b":"v.step=v.step*10+1;return 0.5;"},
+                "textures":["v.step==12323 ? Texture.second : Texture.first"]
+                """);
+        assertEquals(List.of("armor"), viewer.draw(0, 0, Map.of()).layers().getFirst().textures());
+    }
+
+    @Test
+    void lightingUvTintTexturesVisibilityAndMaterialsRunInRenderOrder() {
+        var viewer = renderedActor("1", "1", """
+                "geometry":"Geometry.default","light_color_multiplier":"v.step=v.pose;return 1;",
+                "uv_anim":{"offset":["v.step=v.step*10+2;return 0;",0],"scale":[1,1]},
+                "color":{"r":"v.step=v.step*10+3;return 1;","g":1,"b":1,"a":1},
+                "textures":["v.step=v.step*10+4;return (v.step==12334)?Texture.second:Texture.first;"],
+                "part_visibility":[{"arm":"v.step=v.step*10+5;return 1;"}],
+                "materials":[{"*":"v.step=v.step*10+6;return Material.default;"}]
+                """);
+        var layer = viewer.draw(0, 0, Map.of()).layers().getFirst();
+        assertEquals(List.of("armor"), layer.textures());
+        assertEquals(1233456, viewer.number("v.step"));
+        assertEquals("glow", layer.materials().get("arm"));
+    }
+
+    @Test
+    void renderExpressionsReadTheLastCompleteBoneMatrixUntilTheFrameEnds() {
+        var viewer = renderedActor("1", "1", """
+                "geometry":"Geometry.default",
+                "textures":["v.mat=q.bone_orientation_trs('arm');return v.mat.t.y==4?Texture.second:Texture.first;"]
+                """);
+        assertEquals(List.of("skin"), viewer.draw(0, 0, Map.of()).layers().getFirst().textures());
+        assertEquals(List.of("armor"), viewer.draw(1, 0, Map.of()).layers().getFirst().textures());
+    }
+
     @Test
     void renderLayersFollowScriptedArraysVisibilityMaterialsAndUv() {
         var viewer = actorViewer();
@@ -551,6 +928,29 @@ class ViewerTest {
             """;
 
     @Test
+    void wildcardRulesReachCaseDistinctBonesInAComposedModel() {
+        var viewer = new Viewer(PART.replace("\"arm\"", "\"Part.arm\""), 0);
+        viewer.compose(PART, 0, "Part.arm");
+        String actor = """
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:composed",
+                  "geometry":{"default":"geometry.part"},"textures":{"first":"skin"},
+                  "materials":{"base":"base"},"render_controllers":["controller.render.test"]}}},
+                 "render_controllers":{"controller.render.test":{
+                    "geometry":"Geometry.default","textures":["Texture.first"],
+                    "part_visibility":[{"*":false}],"materials":[{"*":"Material.base"}]}}}
+                """;
+        viewer.actor(actor);
+        var layer = viewer.draw(0, 0, Map.of()).layers().getFirst();
+        assertEquals(List.of("Part.arm", "part.arm"), layer.hidden());
+        assertEquals(Map.of("Part.arm", "base", "part.arm", "base"), layer.materials());
+
+        viewer.actor(actor.replace("false", "\"v.mask=(v.mask??0)+1;return v.mask==1;\"")
+                .replace("Material.base", "v.sample=1;return Material.base;"));
+        var deferred = viewer.draw(0, 0, Map.of()).layers().getFirst();
+        assertEquals(List.of("part.arm"), deferred.hidden());
+    }
+
+    @Test
     void authoredSlotBindingAndSharedAtlasCompositionKeepTheParentPose() {
         var item = new Viewer(PART, 0);
         assertEquals("rightitem", item.itemBone("slot.weapon.mainhand", false));
@@ -587,8 +987,26 @@ class ViewerTest {
         var options = JsonParser.parseString(host.options()).getAsJsonObject();
         assertTrue(options.get("heldItemIgnoresLighting").getAsBoolean());
         assertEquals(.75f, options.get("heldItemScale").getAsFloat());
+        host.equip("[]", "slot.weapon.offhand");
         var hidden = host.draw(0, 0, Map.of("is_sneaking", 1f));
         assertTrue(hidden.hideItem());
+    }
+
+    @Test
+    void emptyHandsDoNotRunHeldItemScriptsDuringAnActorFrame() {
+        var host = actorViewer();
+        host.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:host",
+                 "held_item_scale":"v.sized=1;return 0.5;",
+                 "scripts":{"hide_held_items":"v.hidden=1;return 1;"}}}}}
+                """);
+        host.draw(0, 0, Map.of());
+        assertEquals(0, host.number("v.sized??0"));
+        assertEquals(0, host.number("v.hidden??0"));
+        host.equip("[]", "slot.weapon.offhand");
+        assertTrue(host.draw(0, 0, Map.of()).hideItem());
+        assertEquals(0, host.number("v.sized??0"));
+        assertEquals(1, host.number("v.hidden"));
     }
 
     @Test
@@ -599,6 +1017,7 @@ class ViewerTest {
                  "held_item_scale":"v.scale","enable_attachables":false,
                  "scripts":{"pre_animation":["v.scale=q.is_sneaking ? 2 : 0.5;"]}}}}}
                 """);
+        host.equip("[]", "slot.weapon.mainhand");
         var initial = host.draw(0, 0, Map.of());
         assertFalse(initial.hideItem());
         assertEquals(.5f, initial.heldItemScale());
@@ -641,10 +1060,10 @@ class ViewerTest {
                  "scripts":{"parent_setup":["v.grip = 2 * q.ground_speed;"]}}}}}
                 """);
         assertEquals(1, height(host, 0, Map.of()));
-        host.equip(item.setup());
+        host.equip(item.setup(), "slot.weapon.mainhand");
         assertEquals(3, height(host, 0, Map.of()));
         assertEquals(3, height(host, 1, Map.of()));
-        host.equip("[]");
+        host.equip("[]", "");
         assertEquals(1, height(host, 1, Map.of()));
     }
 
