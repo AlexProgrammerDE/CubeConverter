@@ -30,6 +30,11 @@ public record ParticleDefinition(String formatVersion, JsonObject description, J
         }
     }
 
+    /** Decode curves separately from the raw effect, using its source format. */
+    public ParticleCurves.Definitions parsedCurves() {
+        return ParticleCurves.forEffect(curves, formatVersion);
+    }
+
     public record Appearance(String texture, String material, ParticleComponents.Tint tint, boolean lighting) {}
 
     /** Decode rendering only for consumers that need to draw this effect. */
