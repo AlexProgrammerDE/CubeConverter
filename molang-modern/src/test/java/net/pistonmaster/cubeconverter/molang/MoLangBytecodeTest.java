@@ -102,6 +102,22 @@ class MoLangBytecodeTest {
     );
 
     @Test
+    void generatedDivisionPreservesTheSelectedRulesAndEvaluatesEachOperandOnce() throws IOException {
+        final Scope scope = Scope.standard();
+        final var eval = MoLangEngine.createReusableEvaluation(scope);
+        final var source = "v.n = 0; return (v.n = v.n + 1) / -(v.n = v.n + 1);";
+        for (final var version : List.of("1.19.50", "1.19.60")) {
+            final var expression = MoLangEngine.parse(source, MoLangParser.Rules.forPack(version));
+            assertTrue(MoLangBytecode.compile((MoLangControlFlow.Lowered) expression));
+            assertEquals(version.equals("1.19.50") ? .5F : -.5F, eval.number(expression));
+            assertEquals(2F, MoLangEngine.eval(scope, "v.n").getAsNumber());
+        }
+        final var tiny = MoLangEngine.parse("v.d = 0.0000001; return 1 / v.d;");
+        assertTrue(MoLangBytecode.compile((MoLangControlFlow.Lowered) tiny));
+        assertEquals(0F, eval.number(tiny));
+    }
+
+    @Test
     void repeatedEvaluationLoadsTheCompilerAndPreservesTheResult() throws Exception {
         final List<Expression> expression = MoLangEngine.parse("v.a * 1.5 + (v.missing ?? 2)");
         final var evaluation = MoLangEngine.createReusableEvaluation(scope(true));

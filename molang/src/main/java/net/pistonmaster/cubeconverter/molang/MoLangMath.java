@@ -341,6 +341,11 @@ public final class MoLangMath {
         return sine((phase - .075F) * TAU / .3F);
     }
 
+    /** Bedrock treats a divisor strictly below float epsilon in magnitude as zero. */
+    public static float divide(final float dividend, final float divisor) {
+        return Math.abs(divisor) < 0x1p-23F ? 0F : dividend / divisor;
+    }
+
     /** A pure math function over floats. Absent arguments read as zero and extra arguments are not evaluated. */
     record Numeric(int arity, Body body) {
     }
