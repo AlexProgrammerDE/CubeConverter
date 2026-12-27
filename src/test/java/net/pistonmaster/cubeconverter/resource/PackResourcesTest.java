@@ -468,11 +468,14 @@ class PackResourcesTest {
         var pack = resources(PackFiles.of(Map.of("entity/pig.json", bytes("""
                 {"minecraft:client_entity":{"description":{"identifier":"pig","geometry":{"body":"geometry.pig"},
                  "textures":{"skin":"textures/pig"},"scripts":{"pre_animation":["v.enabled = 1;"]},
-                 "render_controllers":[{"controller.render.pig":"0"},{"controller.render.pig":"v.enabled"}]}}}
+                 "render_controllers":[{"controller.render.pig":"0"},{"controller.render.pig":"v.enabled"},
+                         "controller.render.empty"]}}}
                 """), "render_controllers/pig.json", bytes("""
                 {"format_version":"1.8.0","render_controllers":{"controller.render.pig":{
                 "arrays":{"geometries":{"Array.parts":["Geometry.body"]},"textures":{"Array.parts":["Texture.skin"]}},
-                "geometry":"Array.parts[0]","textures":["Array.parts[0]"]}}}
+                "geometry":"Array.parts[0]","textures":["Array.parts[0]"]},
+                "controller.render.empty":{"arrays":{"textures":{"Array.parts":[]}},
+                "geometry":"Geometry.body","textures":["Array.parts[0]"]}}}
                 """))));
         var scope = Scope.standard();
         var context = new ActorRenderContext(pack.entities().get("minecraft:pig"), new MoLangEngine.CompiledExpressions(), scope);

@@ -75,6 +75,25 @@ class MoLangCompiledEvaluationTest {
     );
 
     @Test
+    void truncatesClampsAndWrapsIndicesAndStillEvaluatesAnEmptyArrayIndex() throws Exception {
+        final ArrayValue values = ArrayValue.of(Value.of(4), Value.of(7), Value.of(9));
+        assertEquals(4F, values.get(Value.of(-2)).getAsNumber());
+        assertEquals(7F, values.get(Value.of(4.99F)).getAsNumber());
+        assertEquals(0F, ArrayValue.of().get(Value.of(0)).getAsNumber());
+
+        final var script = MoLangEngine.parse("v.n=0; v.x=array.empty[v.n=v.n+1]; "
+                + "return array.values[-2] + array.values[4.99] + v.n + v.x;");
+        for (final var program : List.of(script, new ArrayList<>(script))) {
+            final Scope scope = Scope.standard();
+            final MutableObjectBinding arrays = new MutableObjectBinding();
+            arrays.set("empty", ArrayValue.of());
+            arrays.set("values", values);
+            scope.set("array", arrays);
+            assertEquals(12F, MoLangEngine.eval(scope, program).getAsNumber());
+        }
+    }
+
+    @Test
     void compiledClosuresMatchTheInterpreterForLoweredForms() throws Exception {
         for (final String source : SOURCES) {
             final List<Expression> lowered = MoLangEngine.parse(source);

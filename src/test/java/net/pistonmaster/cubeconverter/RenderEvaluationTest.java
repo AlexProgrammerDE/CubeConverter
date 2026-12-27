@@ -29,6 +29,28 @@ class RenderEvaluationTest {
         assertFalse(calls.containsKey("Array.BASE"));
     }
 
+    @Test void resolvesTheSameArrayNameIndependentlyForEachResourceType() {
+        var controller = BedrockControllerParser.parse("""
+                {"render_controllers":{"controller.render.test":{
+                "arrays":{"geometries":{"Array.parts":["Geometry.body"]},
+                          "textures":{"Array.parts":["Texture.skin"],"Array.pass":["Array.parts"]},
+                          "materials":{"Array.parts":["Material.base"]}},
+                "geometry":"Array.parts[0]","textures":["Array.pass[0]"],"materials":[{"*":"Array.parts[0]"}]}}}
+                """).get(0);
+        var arrays = new HashMap<String, String[]>();
+        var result = RenderEvaluation.evaluate(controller, source -> switch (source) {
+            case "Array.parts[0]" -> arrays.get("parts")[0];
+            case "Array.pass[0]" -> arrays.get("pass")[0];
+            default -> source;
+        }, values -> {
+            arrays.clear();
+            arrays.putAll(values);
+        }, Float::parseFloat);
+        assertEquals("Geometry.body", result.selection().geometry());
+        assertEquals("Material.base", result.selection().materials().get("*"));
+        assertEquals(List.of("Texture.skin"), result.textures());
+    }
+
     @Test void boundsExpansionOfRepeatedReferences() {
         var document = new JsonObject();
         var arrays = new JsonObject();

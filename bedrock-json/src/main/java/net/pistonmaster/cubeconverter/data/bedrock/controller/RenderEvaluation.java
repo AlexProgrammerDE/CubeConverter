@@ -27,19 +27,30 @@ public final class RenderEvaluation {
     public record Surface(Selection selection, List<String> textures, List<Visibility> visibility,
                           float offsetU, float offsetV, float scaleU, float scaleV, float light) {}
 
+    private static <E extends Exception> Map<String, String[]> arrays(List<BedrockRenderController.Array> group,
+                                                                       Names<E> names) throws E {
+        if (group.isEmpty()) return Map.of();
+        var definitions = new LinkedHashMap<String, List<String>>();
+        for (var array : group) definitions.put(RenderArrays.key(array.name()), array.values());
+        return RenderArrays.resolve(definitions, names::evaluate);
+    }
+
+    /** Replace the array binding for each resource type. Leave textures bound for {@link #textures}. */
     public static <E extends Exception> Selection select(BedrockRenderController controller, Names<E> names,
                                                          Consumer<Map<String, String[]>> bind) throws E {
-        var definitions = new LinkedHashMap<String, List<String>>();
-        for (var group : List.of(controller.geometries(), controller.textures(), controller.materials())) {
-            for (var array : group) definitions.put(RenderArrays.key(array.name()), array.values());
-        }
-        bind.accept(RenderArrays.resolve(definitions, names::evaluate));
+        // Resolve all references before publishing any group so a cycle cannot leave a partial binding.
+        var geometries = arrays(controller.geometries(), names);
+        var textures = arrays(controller.textures(), names);
+        var materialArrays = arrays(controller.materials(), names);
+        bind.accept(geometries);
         String geometry = names.evaluate(controller.geometryExpression());
+        if (!geometries.isEmpty() || !materialArrays.isEmpty()) bind.accept(materialArrays);
         var materials = new LinkedHashMap<String, String>();
         for (var assignment : controller.materialAssignments()) {
             materials.remove(assignment.pattern());
             materials.put(assignment.pattern(), names.evaluate(assignment.expression()));
         }
+        if (!materialArrays.isEmpty() || !textures.isEmpty()) bind.accept(textures);
         return new Selection(geometry, Collections.unmodifiableMap(materials));
     }
 
