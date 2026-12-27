@@ -109,7 +109,7 @@ public final class Viewer {
     record Effect(String kind, String id, String locator, boolean attached) {}
     record Frame(Map<String, float[][]> poses, Map<String, Map<String, float[]>> locators,
                  List<Surfaces.Layer> layers, List<Effect> effects, String state, boolean finished,
-                 boolean hideItem, boolean hurt, boolean onFire, String item) {}
+                 boolean hideItem, boolean hurt, boolean onFire, String item, float heldItemScale) {}
 
     @JSExport
     public static String resolve(String input) { return Library.resolve(input).toString(); }
@@ -683,9 +683,9 @@ public final class Viewer {
             }
             return new Frame(poses, locators, following && surfaces != null && surfaces.available() ? surfaces.evaluate() : null,
                     List.copyOf(effects), status(), player != null && player.finished && !repeat,
-                    Boolean.FALSE.equals(options.enableAttachables()) ||
-                            (hideHeldItems != null && !hideHeldItems.isBlank() && number(hideHeldItems) != 0),
-                    number("q.is_hurt") != 0, number("q.is_on_fire") != 0, activeItem());
+                    hideHeldItems != null && !hideHeldItems.isBlank() && number(hideHeldItems) != 0,
+                    number("q.is_hurt") != 0, number("q.is_on_fire") != 0, activeItem(),
+                    options.heldItemScale(Viewer.this::number));
         }
     }
 

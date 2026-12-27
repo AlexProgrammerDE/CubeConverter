@@ -96,6 +96,7 @@ export interface Frame {
   item?: string;
   finished: boolean;
   hideItem: boolean;
+  heldItemScale: number;
   hurt: boolean;
   onFire: boolean;
   poses: Record<string, Float32Array[]>;
@@ -391,7 +392,13 @@ export function mount(canvas: HTMLCanvasElement, preview: Preview, initial: Fram
   const base = modelGroup(root, preview, draw);
   let attached: ReturnType<typeof modelGroup> | undefined;
   let grip = 0,
-    itemActive = true;
+    itemActive = true,
+    slot = "slot.weapon.mainhand";
+  const itemVisible = (frame: Frame) =>
+    itemActive &&
+    (slot === "slot.armor.head"
+      ? !preview.options.hideArmor && preview.options.enableAttachables !== false
+      : !frame.hideItem);
   const axes = new Map<string, T.AxesHelper>();
   const anchors = new Map<string, T.Matrix4>();
   const sounds = new Map<HTMLAudioElement, Preview>();
@@ -449,12 +456,12 @@ export function mount(canvas: HTMLCanvasElement, preview: Preview, initial: Fram
       marker.matrixWorldNeedsUpdate = true;
     }
     const transform = anchors.get(anchor);
-    equipment.visible = itemActive && !!transform && !frame.hideItem;
+    equipment.visible = !!transform && itemVisible(frame);
     if (transform) {
       equipment.matrix
         .copy(transform)
         .multiply(new T.Matrix4().makeRotationZ(angle))
-        .scale(new T.Vector3().setScalar(preview.options.heldItemScale))
+        .scale(new T.Vector3().setScalar(slot === "slot.weapon.mainhand" ? frame.heldItemScale : 1))
         .multiply(new T.Matrix4().makeTranslation(0, -grip, 0));
       equipment.matrixWorldNeedsUpdate = true;
     }
@@ -633,11 +640,12 @@ export function mount(canvas: HTMLCanvasElement, preview: Preview, initial: Fram
       sound = enable;
       if (!enable) stopSounds();
     },
-    equip(name: string, part?: Preview, offset = 0) {
+    equip(name: string, part?: Preview, offset = 0, itemSlot = "slot.weapon.mainhand") {
       if (itemPreview) effects(null, previousTime, itemPreview, itemAnchors);
       itemPreview = part;
       anchor = name;
       grip = offset;
+      slot = itemSlot;
       attached?.clear();
       attached = part
         ? modelGroup(equipment, part, draw, preview.options.heldItemIgnoresLighting)
@@ -648,7 +656,7 @@ export function mount(canvas: HTMLCanvasElement, preview: Preview, initial: Fram
     item(frame: Frame) {
       itemActive = frame.item !== "";
       const layers = attached?.update(frame);
-      equipment.visible = itemActive && anchors.has(anchor) && !latest.hideItem;
+      equipment.visible = anchors.has(anchor) && itemVisible(latest);
       if (itemPreview && layers) {
         itemAnchors.clear();
         itemAnchors.set("", equipment.matrix);

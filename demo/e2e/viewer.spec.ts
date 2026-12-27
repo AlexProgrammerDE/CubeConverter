@@ -806,6 +806,20 @@ test("equipped geometry follows the slot binding and shared atlas composition ex
         },
       ],
     }),
+    "owner.json": json({
+      format_version: "1.26.0",
+      "minecraft:client_entity": {
+        description: {
+          identifier: "demo:owner",
+          geometry: { default: "geometry.owner" },
+          held_item_scale: "v.size",
+          scripts: {
+            pre_animation: ["v.size = q.is_sneaking ? 2 : 1;"],
+            hide_held_items: "q.is_sprinting",
+          },
+        },
+      },
+    }),
     "tool.json": json({
       "minecraft:attachable": {
         description: {
@@ -825,12 +839,29 @@ test("equipped geometry follows the slot binding and shared atlas composition ex
   const anchor = page.getByLabel("Attach to", { exact: true });
   await expect(anchor).toHaveValue("Bone · rightitem");
   await expect(page.getByLabel("Bound item")).toHaveText("demo:tool");
-  const right = await page.locator("canvas").screenshot();
-  await page.getByLabel("Item slot").selectOption("slot.weapon.offhand");
+  const canvas = page.locator("canvas");
+  const right = await canvas.screenshot();
+  const inputs = page.getByRole("button", { name: "Actor inputs" });
+  const attachments = page.getByRole("button", { name: "Attachments and effects" });
+  const slot = page.getByLabel("Item slot");
+  const sameSize = () => expect.poll(async () => (await canvas.screenshot()).equals(right));
+  await inputs.click();
+  await page.getByRole("checkbox", { name: "Sneaking" }).check();
+  await sameSize().toBe(false);
+  await attachments.click();
+  await slot.selectOption("slot.weapon.offhand");
   await expect(anchor).toHaveValue("Bone · leftitem");
-  await expect
-    .poll(async () => (await page.locator("canvas").screenshot()).equals(right))
-    .toBe(false);
+  await sameSize().toBe(false);
+  // Pin all three slots to the same point to compare scale and visibility independently.
+  await anchor.selectOption("Bone · rightitem");
+  await sameSize().toBe(true);
+  await inputs.click();
+  await page.getByRole("checkbox", { name: "Sprinting" }).check();
+  await sameSize().toBe(false);
+  await attachments.click();
+  await slot.selectOption("slot.armor.head");
+  await anchor.selectOption("Bone · rightitem");
+  await sameSize().toBe(true);
   await page.getByRole("checkbox", { name: "Compose with shared atlas" }).check();
   await expect(page.locator("small")).toContainText("3 bones · 3 cubes");
   await page.getByRole("button", { name: "Add shared part" }).click();

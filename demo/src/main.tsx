@@ -95,11 +95,12 @@ function App() {
   const [sound, setSound] = useState(false);
   const [anchor, setAnchor] = useState("");
   const [manual, setManual] = useState(false);
-  const [slot, setSlot] = useState("slot.weapon.mainhand");
+  const [selectedSlot, setSlot] = useState("slot.weapon.mainhand");
   const [binding, setBinding] = useState("");
   const [bound, setBound] = useState("");
   const [composition, setComposition] = useState<{ index: number; parent: string }[]>();
   const [equipment, equip] = useState(-1);
+  const slot = equipment === 0 ? "slot.weapon.mainhand" : selectedSlot;
   const [layer, setLayer] = useState("");
   const [angle, setAngle] = useState(0);
   const [event, setEvent] = useState("");
@@ -321,7 +322,7 @@ function App() {
       setBound(target);
       setBinding(frame.item ?? "");
       owner.item = { part, actor: itemActor };
-      owner.display.equip(target, part, equipment === 0 ? 4 : 0);
+      owner.display.equip(target, part, equipment === 0 ? 4 : 0, slot);
       owner.display.item(frame);
       if (frame.effects.length) setEvent(effectLabel(frame));
     }

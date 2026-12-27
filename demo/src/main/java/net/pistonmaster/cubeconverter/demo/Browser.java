@@ -59,6 +59,7 @@ public final class Browser {
         result.set("state", JSString.valueOf(frame.state()));
         result.set("finished", JSBoolean.valueOf(frame.finished()));
         result.set("hideItem", JSBoolean.valueOf(frame.hideItem()));
+        result.set("heldItemScale", JSNumber.valueOf(frame.heldItemScale()));
         result.set("hurt", JSBoolean.valueOf(frame.hurt()));
         result.set("onFire", JSBoolean.valueOf(frame.onFire()));
         if (frame.item() != null) result.set("item", JSString.valueOf(frame.item()));
