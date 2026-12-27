@@ -46,4 +46,17 @@ class AnimationClipTest {
         assertFalse(clip.events().particles().get(0).attached());
         assertThrows(IllegalArgumentException.class, () -> AnimationClip.read(json, 1, 4, 3, 10));
     }
+
+    @Test
+    void invalidTrackNamesDiscardTheClipEvenWhenOtherBonesAreValid() {
+        var valid = JsonParser.parseString("""
+                {"bones":{"B.one-2":{"scale":1},"_3":{"position":[1,2,3]}}}
+                """).getAsJsonObject();
+        assertEquals(2, AnimationClip.read(valid, 2, 1, 0, 1).bones().size());
+        for (String name : new String[]{"arm left", "a:bone", "Nöde", "hand!"}) {
+            var clip = valid.deepCopy();
+            clip.getAsJsonObject("bones").add(name, clip.getAsJsonObject("bones").remove("_3"));
+            assertThrows(IllegalArgumentException.class, () -> AnimationClip.read(clip, 2, 1, 0, 1), name);
+        }
+    }
 }

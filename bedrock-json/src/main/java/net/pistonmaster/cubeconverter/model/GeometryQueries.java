@@ -24,6 +24,7 @@ package net.pistonmaster.cubeconverter.model;
 import net.pistonmaster.cubeconverter.model.element.Bone;
 import net.pistonmaster.cubeconverter.model.element.GeometryBounds;
 import net.pistonmaster.cubeconverter.model.impl.bedrock.BedrockGeometryModel;
+import net.pistonmaster.cubeconverter.resource.BedrockNames;
 import net.pistonmaster.cubeconverter.util.element.Vec3;
 
 import java.util.HashMap;
@@ -38,7 +39,7 @@ public final class GeometryQueries {
         final Map<String, Pivot> pivots = new HashMap<>();
         for (final var bone : geometry.bones()) {
             final var pivot = bone.getPivot();
-            pivots.put(nativeName(bone.getName()), new Pivot(pivot.getX(), pivot.getY(), pivot.getZ()));
+            pivots.put(BedrockNames.lowercase(bone.getName()), new Pivot(pivot.getX(), pivot.getY(), pivot.getZ()));
         }
         return Map.copyOf(pivots);
     }
@@ -50,7 +51,7 @@ public final class GeometryQueries {
             final var pivot = bone.getPivot();
             bone.getGeometry().locators().forEach((name, locator) -> {
                 final var offset = locator.offset().subtract(pivot);
-                offsets.putIfAbsent(nativeName(name), new Pivot(offset.getX(), offset.getY(), offset.getZ()));
+                offsets.putIfAbsent(name, new Pivot(offset.getX(), offset.getY(), offset.getZ()));
             });
         }
         return Map.copyOf(offsets);
@@ -79,13 +80,6 @@ public final class GeometryQueries {
                 Math.min(0, bounds.minX() - pivot.getX()), Math.min(0, pivot.getY() - bounds.maxY()),
                 Math.min(0, bounds.minZ() - pivot.getZ()), Math.max(0, bounds.maxX() - pivot.getX()),
                 Math.max(0, pivot.getY() - bounds.minY()), Math.max(0, bounds.maxZ() - pivot.getZ()));
-    }
-
-    private static String nativeName(final String name) {
-        final char[] characters = name.toCharArray();
-        for (int i = 0; i < characters.length; i++)
-            if (characters[i] >= 'A' && characters[i] <= 'Z') characters[i] += 'a' - 'A';
-        return new String(characters);
     }
 
     public static float pivot(final Map<String, Pivot> pivots, final List<?> arguments) {

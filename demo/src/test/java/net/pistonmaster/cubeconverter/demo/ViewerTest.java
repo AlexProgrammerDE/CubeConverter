@@ -648,6 +648,22 @@ class ViewerTest {
     }
 
     @Test
+    void composedBonesThatDifferOnlyInCaseKeepTheirOwnTracks() {
+        var viewer = new Viewer(PART.replace("\"arm\"", "\"Part.arm\""), 0);
+        viewer.compose(PART, 0, "");
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                 "animations":{"base":"animation.base","pose":"animation.pose"},"scripts":{"animate":["base","pose"]}}}},
+                 "clips":{"animation.base":{"bones":{"Part.arm":{"position":[0,1,0]},"part.arm":{"position":[0,2,0]}}},
+                          "animation.pose":{"override_previous_animation":true,"bones":{"Part.arm":{"position":[0,3,0]},
+                            "part.arm":{"position":[0,5,0]},"PART.ARM":{"position":[0,8,0]}}}}}
+                """);
+        var poses = viewer.draw(0, 0, Map.of()).poses().get("geometry.part");
+        assertEquals(3, poses[0][13]);
+        assertEquals(5, poses[1][13]);
+    }
+
+    @Test
     void repeatedPartsKeepDistinctNamesAndPerElementTransforms() {
         var viewer = actorViewer();
         viewer.compose(PART, 0, "arm");
@@ -681,5 +697,71 @@ class ViewerTest {
         var face = exported.getAsJsonObject("faces").getAsJsonObject("up");
         assertEquals("#top", face.get("texture").getAsString());
         assertEquals(2, face.get("tintindex").getAsInt());
+    }
+
+    @Test
+    void tracksMoveTheNamedBoneAndChildrenAcrossCaseDifferences() {
+        var viewer = new Viewer("""
+                {"format_version":"1.12.0","minecraft:geometry":[{
+                  "description":{"identifier":"geometry.test","texture_width":16,"texture_height":16},
+                  "bones":[{"name":"Hand","parent":"Arm","pivot":[2,0,0]},{"name":"aRM"}]}]}
+                """, 0);
+        viewer.animate("""
+                {"bones":{"ARM":{"position":[3,4,5]},"hand":{"position":[6,0,0]}}}
+                """);
+        var pose = viewer.draw(0, 0, Map.of()).poses().get("geometry.test");
+        assertEquals(9, pose[0][12]);
+        assertEquals(4, pose[0][13]);
+        assertEquals(3, pose[1][12]);
+    }
+
+    @Test
+    void differentlySpelledTracksAccumulateOnEveryModelVariant() {
+        var viewer = new Viewer("""
+                {"minecraft:geometry":[{"description":{"identifier":"geometry.base"},"bones":[{"name":"Arm"}]}]}
+                """, 0);
+        viewer.variant("""
+                {"minecraft:geometry":[{"description":{"identifier":"geometry.other"},"bones":[{"name":"arm"}]}]}
+                """, 0);
+        viewer.animate("""
+                {"override_previous_animation":true,"bones":{"arm":{"position":[2,0,0],"scale":[2,1,1]},
+                          "ARM":{"position":[4,0,0],"scale":[3,1,1]}}}
+                """);
+        var poses = viewer.draw(0, 0, Map.of()).poses();
+        for (String id : List.of("geometry.base", "geometry.other")) {
+            assertEquals(6, poses.get(id)[0][12]);
+            assertEquals(6, poses.get(id)[0][0]);
+        }
+    }
+
+    @Test
+    void trackOrderUsesAuthoredKeysBeforeMatchingBoneNames() {
+        var viewer = new Viewer("""
+                {"minecraft:geometry":[{"description":{"identifier":"geometry.test"},
+                    "bones":[{"name":"Arm","pivot":[1,2,3]}]}]}
+                """, 0);
+        viewer.animate("""
+                {"bones":{"arm":{"position":[2,0,0]},"Arm":{"position":["1+2*this",0,0]}}}
+                """);
+        assertEquals(5, viewer.draw(0, 0, Map.of()).poses().get("geometry.test")[0][12]);
+        viewer.animate("""
+                {"bones":{"arm":{"position":["1+2*this",0,0]},"Arm":{"position":[2,0,0]}}}
+                """);
+        assertEquals(9, viewer.draw(0, 0, Map.of()).poses().get("geometry.test")[0][12]);
+    }
+
+    @Test
+    void positionScriptsReadThePivotRelativeToTheParentOrModelOrigin() {
+        var viewer = new Viewer("""
+                {"minecraft:geometry":[{"description":{"identifier":"geometry.test"},"bones":[
+                  {"name":"base","pivot":[5,7,9]},{"name":"child","parent":"base","pivot":[2,3,4]}]}]}
+                """, 0);
+        viewer.animate("""
+                {"bones":{"base":{"position":["this","this","this"]},
+                          "child":{"position":["this","this","this"]}}}
+                """);
+        var pose = viewer.draw(0, 0, Map.of()).poses().get("geometry.test");
+        assertArrayEquals(new float[]{5, -17, 9}, new float[]{pose[0][12], pose[0][13], pose[0][14]});
+        assertArrayEquals(new float[]{2, -21, 4}, new float[]{pose[1][12], pose[1][13], pose[1][14]});
     }
 }

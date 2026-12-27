@@ -22,9 +22,13 @@ public final class BedrockNames {
     private BedrockNames() {}
 
     public static String lowercase(String name) {
-        char[] chars = name.toCharArray();
-        for (int i = 0; i < chars.length; i++) chars[i] = (char) lowercase(chars[i]);
-        return new String(chars);
+        for (int i = 0; i < name.length(); i++) {
+            if (lowercase(name.charAt(i)) == name.charAt(i)) continue;
+            char[] chars = name.toCharArray();
+            for (; i < chars.length; i++) chars[i] = (char) lowercase(chars[i]);
+            return new String(chars);
+        }
+        return name;
     }
 
     static int lowercase(final int character) {

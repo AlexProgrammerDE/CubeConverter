@@ -110,4 +110,16 @@ class MultiItemTransformTest {
                 """, new Vector3f(3, 3, 0));
         assertTrue(point.equals(new Vector3f(2, 4, 0), 0.0001F), point::toString);
     }
+
+    @Test
+    void caseVariantsOfAnExistingParentDoNotCreateASelfReference() {
+        for (String parent : new String[]{"Head", "hEaD"}) {
+            var model = BedrockGeometryParser.parse("""
+                    {"format_version":"1.12.0","minecraft:geometry":[{"bones":[
+                      {"name":"Head"},{"name":"head","parent":"%s",
+                       "cubes":[{"origin":[0,0,0],"size":[2,2,2],"uv":[0,0]}]}]}]}
+                    """.formatted(parent)).get(0);
+            assertEquals(1, model.toJavaMultiItemModel("test").size());
+        }
+    }
 }
