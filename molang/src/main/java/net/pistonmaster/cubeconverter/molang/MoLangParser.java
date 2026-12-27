@@ -302,6 +302,9 @@ public final class MoLangParser {
     }
 
     private Expression member(final Expression object) throws IOException {
+        if (this.previous != TokenKind.IDENTIFIER || !(object instanceof IdentifierExpression || object instanceof AccessExpression)) {
+            throw this.error("A field requires a name before the dot");
+        }
         this.next();
         final boolean resource = object instanceof IdentifierExpression identifier
                 && (identifier.name().equalsIgnoreCase("texture") || identifier.name().equalsIgnoreCase("geometry")

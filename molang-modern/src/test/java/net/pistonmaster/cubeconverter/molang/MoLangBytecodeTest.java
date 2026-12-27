@@ -285,6 +285,17 @@ class MoLangBytecodeTest {
         return result;
     }
 
+    @Test
+    void generatedFieldWritesPreserveSiblingsAndSnapshotsInBothVariableStores() throws IOException {
+        final var program = MoLangEngine.parse("v.obj.x=1; v.obj=8; v.obj.nested.y=2; t.copy=v.obj; "
+                + "for_each(v.obj.item,array.numbers,{v.obj.x=v.obj.x+v.obj.item;}); "
+                + "return t.copy==8 && t.copy.x==1 && t.copy.nested.y==2 && v.obj.x==11 && v.obj.item==4;");
+        assertTrue(MoLangBytecode.compile((MoLangControlFlow.Lowered) program));
+        for (final boolean slotted : List.of(false, true)) {
+            assertEquals(1F, MoLangEngine.eval(scope(slotted), program).getAsNumber());
+        }
+    }
+
     private static Scope scope(final boolean slotted) {
         final Scope scope = Scope.create();
         final MutableObjectBinding variables = slotted ? new MoLangEngine.Temporaries() : new MutableObjectBinding();

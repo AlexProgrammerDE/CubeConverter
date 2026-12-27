@@ -68,6 +68,7 @@ final class MoLangControlFlow {
     static final String RETURN = "\0viabedrock_return";
     static final String BREAK = "\0viabedrock_break";
     static final String LOAD = "\0viabedrock_load";
+    static final String FIELD = "\0viabedrock_field";
     static final String STORE = "\0viabedrock_store";
     static final String EXECUTE_SCOPE = "\0viabedrock_scope";
     private static final Set<String> RANDOM_MATH = Set.of("random", "random_integer", "die_roll", "die_roll_integer");
@@ -385,8 +386,22 @@ final class MoLangControlFlow {
     }
 
     private static Expression target(final Expression expression, final int depth) throws IOException {
-        return expression instanceof AccessExpression access
-            ? new AccessExpression(lower(access.object(), depth + 1), access.property()) : lower(expression, depth);
+        if (!(expression instanceof AccessExpression access)) {
+            return lower(expression, depth);
+        }
+        Expression root = access.object();
+        while (root instanceof AccessExpression member) root = member.object();
+        if (root instanceof IdentifierExpression identifier && (identifier.name().equalsIgnoreCase("v")
+                || identifier.name().equalsIgnoreCase("variable") || temporary(access))) {
+            return new AccessExpression(fieldTarget(access.object(), depth + 1), access.property());
+        }
+        return new AccessExpression(lower(access.object(), depth + 1), access.property());
+    }
+
+    private static Expression fieldTarget(final Expression owner, final int depth) throws IOException {
+        return owner instanceof AccessExpression field
+            ? call(FIELD, List.of(fieldTarget(field.object(), depth + 1), new StringExpression(field.property().toLowerCase(Locale.ROOT))))
+            : lower(owner, depth);
     }
 
     private static boolean variable(final Expression expression) {
@@ -433,12 +448,12 @@ final class MoLangControlFlow {
             result.reference(binding, name, -1);
             return value;
         });
+        bind.accept(FIELD, (Function<Object>) (context, arguments) ->
+                MoLangStruct.target(arguments.next().eval(), arguments.next().eval().getAsString()));
         bind.accept(STORE, (Function<Object>) (context, arguments) -> {
             final AccessExpression target = (AccessExpression) arguments.next().expression();
             final Value value = arguments.next().eval();
-            if (context.eval(target.object()) instanceof ObjectValue binding) {
-                binding.set(target.property(), value instanceof NumberValue && !Float.isFinite(value.getAsNumber()) ? NumberValue.zero() : value);
-            }
+            store(context.eval(target.object()), new MemberSlot(target.property()), value);
             return result.value();
         });
         bind.accept(EXECUTE_SCOPE, (Function<Object>) (context, arguments) -> {
@@ -488,9 +503,7 @@ final class MoLangControlFlow {
             final Value body = arguments.next().eval();
             if (source instanceof ArrayValue array) {
                 for (final Value value : array.values()) {
-                    if (context.eval(target.object()) instanceof MutableObjectBinding binding) {
-                        binding.set(target.property(), value);
-                    }
+                    bindEach(context.eval(target.object()), target.property(), value);
                     if (!runtime.iteration(context, body)) {
                         break;
                     }
@@ -697,9 +710,7 @@ final class MoLangControlFlow {
     }
 
     private static void bindEach(final Value object, final String property, final Value value) {
-        if (object instanceof MutableObjectBinding binding) {
-            binding.set(property, value);
-        }
+        store(object, new MemberSlot(property), value);
     }
 
     /** A member site for generated classes, which cannot name the private type. */
@@ -833,14 +844,16 @@ final class MoLangControlFlow {
         if (object instanceof MoLangEngine.SlottedMembers slotted) {
             final int slot = member.slot(slotted);
             if (slot >= 0) {
-                slotted.set(slot, stored);
+                slotted.set(slot, MoLangStruct.assign(slotted.object(slot), stored));
                 return;
             }
         }
         if (object instanceof MoLangEngine.KeyedMembers keyed) {
-            keyed.set(member.key(keyed), stored);
+            final long key = member.key(keyed);
+            final ObjectProperty prior = keyed.property(key);
+            keyed.set(key, prior == null ? stored : MoLangStruct.assign(prior.value(), stored));
         } else if (object instanceof ObjectValue members) {
-            members.set(member.name, stored);
+            members.set(member.name, MoLangStruct.assign(members.get(member.name), stored));
         }
     }
 
@@ -849,7 +862,11 @@ final class MoLangControlFlow {
         if (object instanceof MoLangEngine.SlottedMembers slotted) {
             final int slot = member.slot(slotted);
             if (slot >= 0) {
-                slotted.set(slot, stored);
+                if (slotted.object(slot) instanceof MoLangStruct struct) {
+                    slotted.set(slot, MoLangStruct.assign(struct, NumberValue.of(stored)));
+                } else {
+                    slotted.set(slot, stored);
+                }
                 return;
             }
         }
@@ -1182,6 +1199,13 @@ final class MoLangControlFlow {
                     frame.result.reference(binding, key, -1);
                     return value;
                 };
+            }
+            case FIELD -> {
+                if (count != 2 || !(arguments.get(1) instanceof StringExpression property)) {
+                    return null;
+                }
+                final Node owner = compile(arguments.get(0));
+                return frame -> MoLangStruct.target(owner.eval(frame), property.value());
             }
             case STORE -> {
                 if (count != 2 || !(arguments.get(0) instanceof AccessExpression target)) {
