@@ -21,6 +21,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.pistonmaster.cubeconverter.codec.MergeSchema;
 
+import java.util.List;
+
 /** Select the highest compatible definition within each pack, then inherit across packs. */
 public final class EntityLayers {
     private static final String LEGACY_ROOTS = "animation_controllers";
@@ -59,7 +61,17 @@ public final class EntityLayers {
     }
 
     public static JsonObject mergeDescriptions(final JsonObject lower, final JsonObject higher) {
-        return DESCRIPTION.merge(lower, higher);
+        var merged = DESCRIPTION.merge(lower, higher);
+        if (lower == null) return merged;
+        // A later pack wins even when its alias sorts before the inherited spelling.
+        for (String section : List.of("animations", "textures", "materials", "geometry")) {
+            if (higher.get(section) instanceof JsonObject overrides && lower.has(section)) {
+                var names = BedrockNames.dictionaryKeys(overrides.keySet());
+                merged.getAsJsonObject(section).keySet().removeIf(key ->
+                        !overrides.has(key) && names.containsKey(BedrockNames.lowercase(key)));
+            }
+        }
+        return merged;
     }
 
     private static void replaceAnimationRoots(JsonObject merged, JsonObject higher) {

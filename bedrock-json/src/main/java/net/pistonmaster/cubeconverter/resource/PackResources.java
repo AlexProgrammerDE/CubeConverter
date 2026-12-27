@@ -190,7 +190,7 @@ public final class PackResources {
     @SuppressWarnings("unchecked")
     public <T> ResourceIndex<T> index(ResourceIndex.Type<T> type) {
         return (ResourceIndex<T>) indexes.computeIfAbsent(type, ignored -> {
-            var result = new ResourceIndex<T>(report);
+            var result = new ResourceIndex<T>(report, ResourceIndex.folded(type.section()));
             scan(type.directory(), file -> {
                 var document = file.json();
                 result.index(type, source(file, document), document);
@@ -665,9 +665,12 @@ public final class PackResources {
     private Map<String, BedrockRenderController> loadControllers() {
         var result = new LinkedHashMap<String, BedrockRenderController>();
         scan("render_controllers/", file -> {
-            for (var controller : BedrockControllerParser.parse(file.json())) result.put(controller.identifier(), controller);
+            for (var controller : BedrockControllerParser.parse(file.json())) {
+                result.remove(controller.identifier());
+                result.put(controller.identifier(), controller);
+            }
         });
-        return Collections.unmodifiableMap(result);
+        return BedrockNames.index(result);
     }
 
     private static String actorId(JsonObject actor) {
@@ -749,8 +752,8 @@ public final class PackResources {
                 sources.add(model);
             }
         });
-        var entities = new ResourceIndex<BedrockGeometryModel>(report);
-        var all = new ResourceIndex<BedrockGeometryModel>(report);
+        var entities = new ResourceIndex<BedrockGeometryModel>(report, true);
+        var all = new ResourceIndex<BedrockGeometryModel>(report, true);
         for (var model : sources) {
             String name = model.pointer.identifier();
             var read = lazy(() -> BedrockGeometryParser.parse(model.document(), id -> {

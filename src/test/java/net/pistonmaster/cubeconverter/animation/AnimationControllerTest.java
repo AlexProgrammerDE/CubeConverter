@@ -112,4 +112,17 @@ class AnimationControllerTest {
         json.getAsJsonObject("states").remove("walk");
         assertThrows(IllegalArgumentException.class, () -> AnimationController.read(json, 2, 2));
     }
+
+    @Test
+    void transitionsChooseTheFirstMatchingStateInNameOrderButInitialStateIsExact() {
+        var controller = AnimationController.decoder(5, 2).decode(JsonParser.parseString("""
+                {"initial_state":"IDLE","states":{
+                  "default":{"transitions":[{"walk":1},{"sWiM":0}]},
+                  "idle":{},"walk":{},"WALK":{},"Swim":{}}}
+                """));
+        assertEquals("Swim", controller.initial());
+        var transitions = controller.states().get("default").transitions();
+        assertEquals("WALK", transitions.get(0).target());
+        assertEquals("Swim", transitions.get(1).target());
+    }
 }

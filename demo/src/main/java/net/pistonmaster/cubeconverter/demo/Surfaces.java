@@ -19,7 +19,7 @@ final class Surfaces {
     record Layer(String geometry, List<String> textures, Map<String, String> materials, List<String> hidden,
                  boolean unlit, float light, float[] uv, Map<String, RenderEvaluation.Tint> colors) {}
 
-    private final Map<String, BedrockRenderController> definitions = new HashMap<>();
+    private final Map<String, BedrockRenderController> definitions = Actor.renderControllers();
     private final BedrockActorData entity;
     private final Viewer viewer;
     private final Scope scope;
@@ -29,7 +29,6 @@ final class Surfaces {
         this.viewer = viewer;
         this.scope = scope;
         this.entity = entity;
-        bind("geometry", entity.resources().geometries());
         bind("texture", entity.resources().textures());
         bind("material", entity.resources().materials());
         for (var controller : resources.render())
@@ -43,12 +42,19 @@ final class Surfaces {
         scope.set(name, binding);
     }
 
+    void bindGeometry() {
+        var binding = new MutableObjectBinding();
+        entity.resources().geometries().forEach((alias, id) ->
+                binding.set(alias, Value.of(viewer.modelName(id))));
+        scope.set("geometry", binding);
+    }
+
     Map<String, List<String>> bindings() {
         var result = new HashMap<String, List<String>>();
         for (var pair : ModelBindings.collect(entity, definitions::get)) {
             String id = entity.resources().geometries().get(pair.geometry());
             String path = entity.resources().textures().get(pair.texture());
-            if (id != null && path != null) result.computeIfAbsent(id, k -> new ArrayList<>()).add(path);
+            if (id != null && path != null) result.computeIfAbsent(viewer.modelName(id), k -> new ArrayList<>()).add(path);
         }
         return result;
     }

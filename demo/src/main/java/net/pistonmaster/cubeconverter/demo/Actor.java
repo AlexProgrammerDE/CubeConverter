@@ -15,12 +15,15 @@ import net.pistonmaster.cubeconverter.data.bedrock.BedrockActorData;
 import net.pistonmaster.cubeconverter.data.bedrock.controller.BedrockRenderController;
 import net.pistonmaster.cubeconverter.parser.bedrock.controller.BedrockControllerParser;
 import net.pistonmaster.cubeconverter.parser.bedrock.data.BedrockDataParser;
+import net.pistonmaster.cubeconverter.resource.BedrockNames;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Supplier;
 
 /** Each reference owns its own clock, even when two states refer to the same animation. */
@@ -30,7 +33,7 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
         // Decode only referenced definitions. Packs can contain unrelated unsupported animations.
         private static <T> JsonDecoder<Map<String, Supplier<T>>> definitions(JsonDecoder<T> decoder) {
             JsonDecoder<Supplier<T>> lazy = in -> () -> decoder.decode(in);
-            return lazy.members();
+            return lazy.members().map(BedrockNames::dictionary);
         }
 
         private static final JsonDecoder<Resources> DECODER = JsonDecoder.object(in -> new Resources(
@@ -54,6 +57,10 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
     private Layer queryState;
     private float frameDelta;
     private float animationTime;
+
+    static Map<String, BedrockRenderController> renderControllers() {
+        return new TreeMap<>(Comparator.comparing(BedrockNames::lowercase));
+    }
 
     static Actor read(Viewer viewer, JsonObject resources) {
         JsonObject doc = resources.getAsJsonObject("actor");

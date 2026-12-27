@@ -877,4 +877,134 @@ class PackResourcesTest {
         assertEquals("Alex was slain by Skeleton", language.translate("death.attack.mob", List.of("Alex", "%entity.skeleton.name")));
         assertEquals("A/B/C", language.translate("mixed", List.of("A", "B", "C")));
     }
+
+    @Test
+    void resolvesMixedCaseRootsChildrenAndAnimationFilesWithoutLoadingOtherClips() {
+        var packs = resources(PackFiles.of(Map.of(
+                "animations/walk.json", bytes("""
+                        {"animations":{"animation.Walk":{"animation_length":2},"animation.broken":{"bones":false}}}
+                        """),
+                "animation_controllers/main.json", bytes("""
+                        {"animation_controllers":{"controller.animation.Run":{"states":{"idle":{"animations":["WALK"]}}}}}
+                        """))));
+        var animations = packs.animations();
+        var graph = animations.bind(Map.of("Main", "controller.animation.RUN", "Walk", "animation.walk"));
+        assertTrue(graph.resolve("main", false));
+        assertNotNull(graph.resolvedController("controller.animation.run"));
+        assertEquals(2, graph.resolvedClip("animation.WALK").length());
+        assertSame(animations.clips().get("animation.Walk"), graph.resolvedClip("animation.walk"));
+        assertEquals(List.of("animation.Walk", "animation.broken"), List.copyOf(animations.clips().names()));
+        assertTrue(problems.isEmpty());
+    }
+
+    @Test
+    void animationCollisionsUseNameOrderWithinEachFileAndPackPriorityAcrossFiles() {
+        var base = PackFiles.of(Map.of("animations/base.json", bytes("""
+                {"animations":{"animation.walk":{"animation_length":3}}}
+                """)));
+        var top = PackFiles.of(Map.of("animations/top.json", bytes("""
+                {"animations":{"animation.WaLK":{"animation_length":2},"animation.WALK":{"animation_length":1}}}
+                """)));
+        var animations = resources(base, top).animations();
+        var graph = animations.bind(Map.of("Step", "animation.WALK", "STEP", "animation.missing"));
+        assertTrue(graph.resolve("STEP", false));
+        assertEquals(2, graph.resolvedClip("animation.walk").length());
+        assertEquals("animations/top.json", animations.clips().find("animation.walk").orElseThrow().source().path());
+        assertEquals(List.of("animation.WaLK"), List.copyOf(animations.clips().names()));
+    }
+
+    @Test
+    void readsTheLastRenderControllerInDocumentOrderThroughAnyCase() {
+        var packs = resources(PackFiles.of(Map.of("render_controllers/parts.json", bytes("""
+                {"render_controllers":{"controller.render.part":{"textures":["Texture.first"]},
+                                       "CONTROLLER.RENDER.PART":{"textures":["Texture.second"]}}}
+                """))));
+        var controllers = packs.renderControllers();
+        assertEquals(1, controllers.size());
+        var part = controllers.get("controller.render.Part");
+        assertEquals("CONTROLLER.RENDER.PART", part.identifier());
+        assertEquals(List.of("Texture.second"), part.textureExpressions());
+    }
+
+    @Test
+    void foldedGeometryReferencesKeepTheLastDefinitionAndItsOriginalIdentifier() {
+        var lower = PackFiles.of(Map.of("models/entity/base.json", bytes("""
+                {"format_version":"1.12.0","minecraft:geometry":[
+                  {"description":{"identifier":"geometry.Arm","texture_width":16},"bones":[]}]}
+                """)));
+        var higher = PackFiles.of(Map.of("models/entity/override.json", bytes("""
+                {"format_version":"1.12.0","minecraft:geometry":[
+                  {"description":{"identifier":"geometry.ARM","texture_width":32},"bones":[]},
+                  {"description":{"identifier":"geometry.aRM","texture_width":64},"bones":[]}]}
+                """)));
+        var packs = resources(lower, higher);
+        var selected = packs.entityModel("GEOMETRY.ARM");
+        assertEquals(64, selected.textureSize().getX());
+        assertEquals("geometry.aRM", selected.identifier());
+        assertSame(selected, packs.model("geometry.Arm"));
+        assertSame(selected, packs.entityModels().get("geometry.arm"));
+        assertEquals(List.of("geometry.aRM"), List.copyOf(packs.entityModels().keySet()));
+
+        var original = new GeometryCatalog(null, List.of(lower));
+        var overlay = new GeometryCatalog(original, List.of(higher));
+        assertFalse(overlay.shares("geometry.Arm", original));
+        assertEquals(List.of("geometry.aRM"), List.copyOf(overlay.names()));
+        var model = overlay.model("geometry.ARM").getAsJsonArray("minecraft:geometry").get(0);
+        assertEquals(64, model.getAsJsonObject().getAsJsonObject("description").get("texture_width").getAsInt());
+    }
+
+    @Test
+    void invalidMixedCaseOverridesFallBackToTheOriginalClipAndReportOnlyOnce() {
+        var base = PackFiles.of(Map.of("animations/base.json", bytes("""
+                {"animations":{"animation.Walk":{"animation_length":2}}}
+                """)));
+        var top = PackFiles.of(Map.of("animations/top.json", bytes("""
+                {"animations":{"animation.WALK":{"bones":false}}}
+                """)));
+        var clips = resources(base, top).animations().clips();
+        var entry = clips.find("animation.WALK").orElseThrow();
+        assertEquals("animations/base.json", entry.source().path());
+        assertSame(entry.value(), clips.get("animation.walk"));
+        assertEquals(List.of("animation.Walk"), List.copyOf(clips.values().keySet()));
+        assertEquals(List.of("animations/top.json"), problems.stream().map(PackResources.Problem::path).toList());
+    }
+
+    @Test
+    void animationOverridesReplaceEarlierAliasesEvenWhenTheSpellingChanges() {
+        var plan = ActorScripts.read(PackJson.object("""
+                {"animations":{"Step":"animation.walk","look":"animation.look"}}
+                """), Map.of("STEP", "animation.run"));
+        assertEquals("animation.run", plan.aliases().get("Step"));
+        assertEquals("animation.run", plan.aliases().get("step"));
+        assertEquals("animation.look", plan.aliases().get("LOOK"));
+        assertEquals(2, plan.aliases().size());
+
+        var files = new LinkedHashMap<String, byte[]>();
+        files.put("animation_controllers/a.json", bytes("{animation_controllers:{Mixed:{initial_state:'a'}}}"));
+        files.put("animation_controllers/b.json", bytes("{animation_controllers:{MIXED:{initial_state:'b'}}}"));
+        var controllers = ActorDefinitions.CONTROLLERS.layer(PackFiles.of(files), false);
+        assertEquals(List.of("MIXED"), List.copyOf(controllers.keySet()));
+        assertEquals("b", controllers.get("mixed").value().get("initial_state").getAsString());
+    }
+
+    @Test
+    void actorLayersReplaceMixedCaseAliasesBeforeBindingTheirResources() {
+        var base = PackFiles.of(Map.of("entity/low.json", bytes("""
+                {"minecraft:client_entity":{"description":{"identifier":"demo:actor",
+                  "geometry":{"body":"geometry.low"},"animations":{"idle":"animation.low","walk":"animation.walk"},
+                  "textures":{"skin":"textures/low"}}}}
+                """)));
+        var top = PackFiles.of(Map.of("entity/high.json", bytes("""
+                {"minecraft:client_entity":{"description":{"identifier":"demo:actor",
+                  "geometry":{"BODY":"geometry.top"},"animations":{"IDLE":"animation.top"},
+                  "textures":{"skin":"textures/skin","SKIN":"textures/other"}}}}
+                """)));
+        var selected = resources(base, top).entities().get("demo:actor").resources();
+        assertEquals("animation.top", selected.animations().get("Idle"));
+        assertEquals("animation.walk", selected.animations().get("WALK"));
+        assertEquals("geometry.top", selected.geometries().get("body"));
+        assertEquals("textures/skin", selected.textures().get("SKIN"));
+        assertEquals(1, selected.textures().size());
+        assertThrows(UnsupportedOperationException.class, () -> selected.textures().entrySet().iterator().next().setValue(""));
+    }
 }

@@ -1,4 +1,4 @@
-import { actorFor, description, resources } from "./actors";
+import { actorFor, description, resourceKey, resources } from "./actors";
 import type { Pack } from "./files";
 import { Viewer, type Model } from "./runtime";
 import type { Scene } from "./scene";
@@ -8,9 +8,11 @@ export function pairedTexture(pack: Pack, index: number) {
   const actor = actorFor(pack, index);
   const data = actor && description(actor);
   const alias = Object.entries(data?.geometry ?? {}).find(
-    ([, id]) => id === pack.models[index].label,
+    ([, id]) => resourceKey(id) === resourceKey(pack.models[index].label),
   )?.[0];
-  const path = alias && data?.textures?.[alias];
+  const path =
+    alias &&
+    Object.entries(data?.textures ?? {}).find(([k]) => resourceKey(k) === resourceKey(alias))?.[1];
   const url = path && textureURL(pack, path);
   return pack.textures.findIndex((t) => t.url === url);
 }
@@ -44,13 +46,17 @@ export async function prepare(
   const actor = actorFor(pack, index);
   const data = actor && description(actor);
   const scenes: Scene[] = [];
-  const names = new Set(Object.values(data?.geometry ?? {}));
+  const names = new Set(Object.values(data?.geometry ?? {}).map(resourceKey));
   const query = data?.queryable_geometry;
-  const queryId = query && (data?.geometry?.[query.replace(/^geometry[.]/i, "")] ?? query);
+  const alias = query && resourceKey(query.replace(/^geometry[.]/i, ""));
+  const bound = Object.entries(data?.geometry ?? {}).find(([key]) => resourceKey(key) === alias);
+  const queryId = query && resourceKey(bound?.[1] ?? query);
   const variants = pack.models.filter(
-    (m) => m !== entry && ((automatic && follow && names.has(m.label)) || m.label === queryId),
+    (m) =>
+      m !== entry &&
+      ((automatic && follow && names.has(resourceKey(m.label))) || resourceKey(m.label) === queryId),
   );
-  const skeleton = pack.skeletons?.find((m) => m.label === queryId);
+  const skeleton = pack.skeletons?.find((m) => resourceKey(m.label) === queryId);
   if (skeleton) variants.push(skeleton);
   let fallback: string | undefined = pack.textures[texture]?.url;
   const graph = actor ? await resources(pack, actor, automatic) : undefined;
