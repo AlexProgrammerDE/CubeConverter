@@ -102,7 +102,8 @@ The no-argument constructor uses modern rules. The numeric version on an authore
 
 Add `image-io` to either distribution on a JVM with `java.desktop`. Supply a pixel limit to `PackImage`.
 Call `PackImage.materialImages(resolved, maxPixels)` to decode and validate the images of a texture set.
-Call `image()` to decode a PNG, JPEG or TGA, or `png(false)` to pass through an existing PNG.
+Use `texture()` for rendering. Bedrock uses a single grayscale channel for both color and opacity.
+Use `image()` for the original PNG, JPEG or TGA image data, or `png(false)` to pass through an existing PNG.
 
 Use `json-ui` or `vv-json-ui` for JSON UI declarations. Read the paths from `UiDefinitions.paths`,
 then add the documents in load order. Call `templates().resolve("namespace.control")` to get an editable
