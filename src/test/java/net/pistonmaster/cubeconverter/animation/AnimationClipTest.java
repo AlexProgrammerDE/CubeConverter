@@ -1,11 +1,37 @@
 package net.pistonmaster.cubeconverter.animation;
 
 import com.google.gson.JsonParser;
+import net.pistonmaster.cubeconverter.codec.CodecException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class AnimationClipTest {
+    @Test
+    void playbackAcceptsDirectScalarsButRejectsIncompleteChannelVectors() {
+        var clip = read("""
+                {"position":2,"scale":"q.anim_time","rotation":[{"X":15}]}
+                """);
+        var bone = clip.bones().get("body");
+        assertEquals(new Expression.Constant(2), ((BoneTrack.Components) bone.position().frames().get(0).post()).y());
+        assertEquals(new Expression.Script("q.anim_time"), ((BoneTrack.Components) bone.scale().frames().get(0).post()).z());
+        assertEquals("$.bones.body.scale", assertThrows(CodecException.class,
+                () -> read("{\"scale\":[2]}")).diagnostic().path());
+        assertEquals("$.bones.body.position.1", assertThrows(CodecException.class, () -> read("""
+                {"position":{"0":[0,0,0],"1":2}}
+                """)).diagnostic().path());
+        assertEquals("$.bones.body.rotation.1.pre", assertThrows(CodecException.class, () -> read("""
+                {"rotation":{"1":{"pre":"q.speed","post":[0,45,0]}}}
+                """)).diagnostic().path());
+        assertEquals("$.bones.body.scale[0]", assertThrows(CodecException.class, () -> read("""
+                {"scale":[{"expression":"0.5","version":1},1,1]}
+                """)).diagnostic().path());
+    }
+
+    private static AnimationClip read(String body) {
+        return AnimationClip.read(JsonParser.parseString("{\"bones\":{\"body\":" + body + "}}").getAsJsonObject(), 1, 4, 4, 10);
+    }
+
     @Test
     void includesLateEffectsAndPreservesEqualTimeOrder() {
         var json = JsonParser.parseString("""

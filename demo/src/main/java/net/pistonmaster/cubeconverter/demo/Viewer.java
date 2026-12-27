@@ -241,17 +241,8 @@ public final class Viewer {
     }
 
     String name(String source) {
-        try {
-            var parsed = scripts.get(source);
-            if (parsed == null) {
-                parsed = MoLangEngine.parse(source);
-                scripts.put(source, parsed);
-            }
-            var value = evaluator.eval(parsed);
-            return value.isString() ? value.getAsString() : "";
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        var value = evaluator.eval(compile(source));
+        return value.isString() ? value.getAsString() : "";
     }
 
     @JSExport
@@ -494,23 +485,33 @@ public final class Viewer {
 
     private String status() { return actor == null ? "" : actor.status(); }
 
-    private float evaluate(Script script, float current, float fraction) {
-        queries.set("key_frame_lerp_time", Value.of(fraction));
+    private List<Expression> compile(String source) {
         try {
-            var parsed = scripts.get(script.source());
+            var parsed = scripts.get(source);
             if (parsed == null) {
-                parsed = MoLangEngine.parse(script.source());
-                scripts.put(script.source(), parsed);
+                parsed = MoLangEngine.parse(source);
+                scripts.put(source, parsed);
             }
-            return evaluator.number(parsed, current);
+            return parsed;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
     }
 
+    private float evaluate(Script script, float current, float fraction) {
+        queries.set("key_frame_lerp_time", Value.of(fraction));
+        return evaluator.number(compile(script.source()), current);
+    }
+
+    private float constant(Script script) {
+        var parsed = compile(script.source());
+        return MoLangEngine.isConstantNumber(parsed) ? evaluator.number(parsed) : Float.NaN;
+    }
+
     private Vector3f sample(BoneTrack.Channel channel, float time, Vector3fc initial) {
         return ChannelSampler.sample(channel, time, initial, (expression, current, fraction) ->
-                expression instanceof Constant number ? number.value() : evaluate((Script) expression, current, fraction));
+                expression instanceof Constant number ? number.value() : evaluate((Script) expression, current, fraction),
+                this::constant);
     }
 
     @JSExport

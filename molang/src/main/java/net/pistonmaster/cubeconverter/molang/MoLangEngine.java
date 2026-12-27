@@ -102,6 +102,11 @@ public final class MoLangEngine {
         return MoLangControlFlow.lower(expressions);
     }
 
+    /** Whether the compiler can fold these expressions to a number without runtime inputs. */
+    public static boolean isConstantNumber(final List<Expression> expressions) {
+        return MoLangControlFlow.constantNumber(expressions);
+    }
+
     public static List<Expression> parse(final Reader reader) throws IOException {
         return compile(MoLangParser.parse(reader));
     }

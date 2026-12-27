@@ -33,6 +33,27 @@ class ViewerTest {
     }
 
     @Test
+    void splineControlsFoldStaticScriptsWithoutExecutingDynamicOnes() {
+        var viewer = new Viewer("""
+                {"format_version":"1.12.0","minecraft:geometry":[{
+                  "description":{"identifier":"geometry.test","texture_width":16,"texture_height":16},
+                  "bones":[{"name":"arm"}]}]}
+                """, 0);
+        viewer.animate("""
+                {"animation_length":2,"bones":{"arm":{
+                  "scale":{"0":{"post":[0.25,1,1],"lerp_mode":"catmullrom"},
+                           "1":["math.sin(30)+0.25",1,1],"2":[0.25,1,1]},
+                  "position":{"0":{"post":[0,0,0],"lerp_mode":"catmullrom"},
+                              "1":[0,"v.effect=1; return 4;",0],"2":[0,0,0]}
+                }}}
+                """);
+        var pose = viewer.draw(.5F, 0, Map.of()).poses().get("geometry.test")[0];
+        assertEquals(.5625F, pose[0]);
+        assertEquals(0, pose[13]);
+        assertEquals(0, viewer.number("v.effect ?? 0"));
+    }
+
+    @Test
     void proceduralWalkUsesDistanceAndRotatesTheArmOutward() {
         var viewer = new Viewer("""
                 {"format_version":"1.12.0","minecraft:geometry":[{
