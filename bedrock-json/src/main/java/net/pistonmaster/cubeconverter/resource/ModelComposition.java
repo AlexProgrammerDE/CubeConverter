@@ -1,6 +1,5 @@
 package net.pistonmaster.cubeconverter.resource;
 
-import net.pistonmaster.cubeconverter.model.element.ItemDisplayTransform;
 import net.pistonmaster.cubeconverter.model.element.Bone;
 import net.pistonmaster.cubeconverter.model.impl.bedrock.BedrockGeometryModel;
 
@@ -28,7 +27,7 @@ public final class ModelComposition {
         base.bones().forEach(bone -> result.bones().add(bone.clone()));
         base.visibleBounds().entrySet().forEach(entry -> result.visibleBounds().add(entry.getKey(), entry.getValue().deepCopy()));
         base.itemDisplayTransforms().forEach((key, value) ->
-                result.itemDisplayTransforms().put(key, ItemDisplayTransform.parse(value.toBedrock())));
+                result.itemDisplayTransforms().put(key, value.copy()));
         result.textureMeshSprites().putAll(base.textureMeshSprites());
         result.cape(base.cape());
         append(result, part, prefix, parent);
