@@ -158,7 +158,7 @@ class CodecTest {
 
     @Test void retainsDistinctKeySpellingsUntilTheControllerChecksForDuplicateTimes() {
         var source = json("""
-                {"states":{"idle":{"variables":{"speed":{"remap_curve":{"1":0,"1.0":1}}}}}}
+                {"states":{"idle":{"variables":{"speed":{"input":"q.speed","remap_curve":{"1":0,"1.0":1}}}}}}
                 """);
         var failure = assertThrows(CodecException.class, () -> AnimationController.decoder(2, 4).decode(source));
         assertTrue(failure.getMessage().contains("$.states.idle.variables.speed"));
