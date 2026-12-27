@@ -792,13 +792,15 @@ class PackResourcesTest {
     @Test
     void keepsLowerCullingRulesWhenTheOverrideExceedsTheHostLimit() {
         var rule = """
-                {"geometry_part":{"bone":"panel"},"direction":"north"}
+                {"geometry_part":{"bone":"%s"},"direction":"north"}
                 """;
         var file = """
-                {"minecraft:block_culling_rules":{"description":{"identifier":"acme:panel"},"rules":[%s]}}
+                {"format_version":"1.21.80","minecraft:block_culling_rules":{"description":{"identifier":"acme:panel"},"rules":[%s]}}
                 """;
-        var pack = resources(PackFiles.of(Map.of("block_culling/base.json", bytes(file.formatted(rule)))),
-                PackFiles.of(Map.of("block_culling/extra.json", bytes(file.formatted(rule + "," + rule)))));
+        String panel = rule.formatted("panel");
+        String both = panel + "," + rule.formatted("lid");
+        var pack = resources(PackFiles.of(Map.of("block_culling/base.json", bytes(file.formatted(panel)))),
+                PackFiles.of(Map.of("block_culling/extra.json", bytes(file.formatted(both)))));
         assertEquals(1, pack.blockCulling(1).get("acme:panel").rules().size());
         assertEquals("block_culling/extra.json", problems.get(0).path());
         assertEquals(2, pack.blockCulling().get("acme:panel").rules().size());

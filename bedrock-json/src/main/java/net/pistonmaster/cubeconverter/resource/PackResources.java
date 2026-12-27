@@ -313,7 +313,7 @@ public final class PackResources {
 
     /** Apply a caller's per-file rule limit before selecting the winning layer. */
     public Map<String, BlockCulling> blockCulling(int maxRules) {
-        return definitions("block_culling/", BlockCulling.decoder(maxRules), BlockCulling::identifier);
+        return definitions("block_culling/", BlockCulling.fileDecoder(maxRules), BlockCulling::identifier);
     }
 
     private List<MaterialDocument> loadMaterialDocuments() {
