@@ -587,6 +587,20 @@ class PackResourcesTest {
     }
 
     @Test
+    void invalidItemTriggersLeaveTheIconAndValidComponentsAvailable() {
+        var pack = resources(PackFiles.of(Map.of("items/tool.json", bytes("""
+                {"format_version":"1.26.70","minecraft:item":{"description":{"identifier":"demo:tool"},"components":{
+                    "minecraft:icon":"apple","minecraft:cooldown":{"category":"group","duration":3,"type":"release"},
+                    "minecraft:use_modifiers":{"movement_modifier":0,"use_duration":0}}}}
+                """))));
+        var item = pack.items().get("demo:tool");
+        assertEquals("apple", item.icon());
+        assertNull(item.cooldown());
+        assertEquals(new ClientItem.UseModifiers(0, true, 0F), item.useModifiers());
+        assertEquals(List.of("items/tool.json"), problems.stream().map(PackResources.Problem::path).toList());
+    }
+
+    @Test
     void keepsItemIconsWhenIndividualGameplayComponentsFail() {
         var pack = resources(PackFiles.of(Map.of(
                 "items/stick.json", bytes("""
