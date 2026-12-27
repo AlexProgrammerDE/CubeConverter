@@ -22,6 +22,7 @@ import net.pistonmaster.cubeconverter.molang.parser.ast.Expression;
 import net.pistonmaster.cubeconverter.molang.runtime.Scope;
 import net.pistonmaster.cubeconverter.molang.runtime.value.ArrayValue;
 import net.pistonmaster.cubeconverter.molang.runtime.value.Function;
+import net.pistonmaster.cubeconverter.molang.runtime.value.JavaValue;
 import net.pistonmaster.cubeconverter.molang.runtime.value.MutableObjectBinding;
 import net.pistonmaster.cubeconverter.molang.runtime.value.NumberValue;
 import net.pistonmaster.cubeconverter.molang.runtime.value.ObjectProperty;
@@ -35,6 +36,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
@@ -253,6 +255,20 @@ class MoLangBytecodeTest {
             }
             assertEquals(expected, actual, source + " (run " + run + ", slotted " + slotted + ")");
             assertEquals(variables(closureScope), variables(generatedScope), source + " variables (run " + run + ", slotted " + slotted + ")");
+        }
+    }
+
+    @Test
+    void generatedArrowsReadTheOwnerBoundForEachItem() throws IOException {
+        final var script = MoLangEngine.parse("v.a+c.owner->v.a");
+        assertTrue(MoLangBytecode.compile((MoLangControlFlow.Lowered) script));
+        final Scope item = scope(true);
+        final var evaluation = MoLangEngine.createReusableEvaluation(item);
+        for (final int value : List.of(5, 3)) {
+            final Scope actor = Scope.standard();
+            ((ObjectValue) actor.get("v")).set("a", Value.of(value));
+            ((ObjectValue) item.get("c")).set("owner", new JavaValue(actor, Map.of("variable.a", "public")));
+            assertEquals(2 + value, evaluation.number(script));
         }
     }
 
