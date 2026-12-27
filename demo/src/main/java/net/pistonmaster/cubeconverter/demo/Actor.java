@@ -62,6 +62,8 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
         return new Actor(viewer, Resources.DECODER.decode(resources), data);
     }
 
+    boolean started() { return started; }
+
     private Actor(Viewer viewer, Resources resources, BedrockActorData data) {
         super(data.resources().animations());
         this.viewer = viewer;
