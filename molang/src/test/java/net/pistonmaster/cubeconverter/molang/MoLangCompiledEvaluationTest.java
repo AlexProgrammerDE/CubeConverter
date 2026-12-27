@@ -118,6 +118,50 @@ class MoLangCompiledEvaluationTest {
     }
 
     @Test
+    void channelValuesApplyOnlyToTheExpressionThatSuppliedThem() throws Exception {
+        final Scope scope = Scope.standard();
+        scope.set("this", NumberValue.of(3));
+        final var channel = MoLangEngine.parse("this*2");
+        for (final var evaluation : List.of(MoLangEngine.createReusableEvaluation(scope),
+                MoLangEngine.createGroupEvaluation(scope), MoLangEngine.createEvaluation(scope))) {
+            assertEquals(14, evaluation.number(channel, 7));
+            assertEquals(6, evaluation.eval(channel).getAsNumber());
+            assertEquals(10, evaluation.eval(new ArrayList<>(channel), 5).getAsNumber());
+            evaluation.restart();
+            assertEquals(6, evaluation.number(channel));
+        }
+    }
+
+    @Test
+    void liveEvaluatorsFollowMathRebindingsAtGroupBoundaries() throws Exception {
+        final var expression = MoLangEngine.parse("math.factor + math.abs(v.n)");
+        for (final Scope scope : List.of(Scope.create(), new Revisioned())) {
+            final MutableObjectBinding variables = new MutableObjectBinding();
+            variables.set("n", NumberValue.of(-2));
+            scope.set("v", variables);
+            final MutableObjectBinding first = new MutableObjectBinding();
+            first.set("factor", NumberValue.of(3));
+            scope.set("math", first);
+            final var reusable = MoLangEngine.createReusableEvaluation(scope);
+            final var group = MoLangEngine.createGroupEvaluation(scope);
+            final var snapshot = MoLangEngine.createEvaluation(scope);
+            assertEquals(5, reusable.number(expression));
+            assertEquals(5, group.number(expression));
+            final MutableObjectBinding second = new MutableObjectBinding();
+            second.set("factor", NumberValue.of(7));
+            scope.set("math", second);
+            group.restart();
+            assertEquals(9, reusable.number(expression));
+            assertEquals(9, group.eval(new ArrayList<>(expression)).getAsNumber());
+            assertEquals(5, snapshot.number(expression));
+            scope.set("math", null);
+            assertEquals(MoLangEngine.eval(scope, expression).getAsNumber(), reusable.number(expression));
+            scope.set("math", first);
+            assertEquals(5, reusable.number(expression));
+        }
+    }
+
+    @Test
     void reusableEvaluationsReadRebindingsOfRevisionedScopes() throws Exception {
         final Revisioned scope = new Revisioned();
         final MutableObjectBinding first = new MutableObjectBinding();
