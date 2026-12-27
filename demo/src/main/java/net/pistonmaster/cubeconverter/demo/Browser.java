@@ -2,6 +2,7 @@ package net.pistonmaster.cubeconverter.demo;
 
 import net.pistonmaster.cubeconverter.data.bedrock.controller.RenderEvaluation;
 import net.pistonmaster.cubeconverter.resource.TgaTexture;
+import org.teavm.jso.JSBody;
 import org.teavm.jso.JSExportClasses;
 import org.teavm.jso.typedarrays.Int32Array;
 import org.teavm.jso.JSObject;
@@ -21,6 +22,9 @@ import java.util.function.Function;
 @JSExportClasses({Viewer.class, Studio.class})
 public final class Browser {
     private Browser() {}
+
+    @JSBody(params = "value", script = "return Math.fround(value);")
+    static native float roundFloat(float value);
 
     private static <T> JSObject dictionary(Map<String, T> values, Function<T, JSObject> convert) {
         JSMapLike<JSObject> result = JSObjects.createWithoutProto();

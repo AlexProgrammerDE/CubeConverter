@@ -507,8 +507,8 @@ public final class Viewer {
     }
 
     @JSExport
-    public float evaluate(String expression, float time) throws IOException {
-        queries.set("anim_time", Value.of(time));
+    public float evaluate(String expression, double time) throws IOException {
+        queries.set("anim_time", Value.of((float) time));
         return MoLangEngine.eval(scope, expression).getAsNumber();
     }
 
@@ -530,10 +530,11 @@ public final class Viewer {
     }
 
     @JSExport
-    public JSObject sample(float time, float speed, JSMapLike<JSNumber> inputs) {
+    public JSObject sample(double time, double speed, JSMapLike<JSNumber> inputs) {
+        // JavaScript passes doubles. Round before computing deltas or comparing query values.
         var values = new HashMap<String, Float>();
-        for (String key : JSObjects.keys(inputs)) values.put(key, inputs.get(key).floatValue());
-        return Browser.frame(draw(time, speed, values));
+        for (String key : JSObjects.keys(inputs)) values.put(key, (float) inputs.get(key).doubleValue());
+        return Browser.frame(draw((float) time, (float) speed, values));
     }
 
     Frame draw(float time, float speed, Map<String, Float> inputs) {

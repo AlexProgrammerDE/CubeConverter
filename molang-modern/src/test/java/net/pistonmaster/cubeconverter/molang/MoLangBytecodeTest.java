@@ -169,6 +169,27 @@ class MoLangBytecodeTest {
     }
 
     @Test
+    void generatedArithmeticCombinesCoefficientsBeforeReadingVariables() throws IOException {
+        for (final boolean slotted : List.of(false, true)) {
+            final var program = MoLangEngine.parse("v.a=1; v.s='armor'; return v.a+16777216-16777216==1"
+                    + " && v.a+math.pow(2,24)-16777216==1 && v.s*2*0.5=='armor' && v.s+math.abs(0)=='armor';");
+            assertTrue(MoLangBytecode.compile((MoLangControlFlow.Lowered) program));
+            assertEquals(1F, MoLangEngine.eval(scope(slotted), program).getAsNumber());
+        }
+    }
+
+    @Test
+    void generatedMathOnlyClearsDomainErrorsOnVariableStores() throws IOException {
+        for (final boolean slotted : List.of(false, true)) {
+            final Scope scope = scope(slotted);
+            final var program = MoLangEngine.parse("v.a=math.sqrt(-1); v.b=math.inverse_lerp(1,1,2); "
+                    + "return math.sqrt(-1)!=0 && v.a==0 && v.b==0 && math.mod(1,v.zero)==0 && math.copy_sign(1,-v.zero)==1;");
+            assertTrue(MoLangBytecode.compile((MoLangControlFlow.Lowered) program));
+            assertEquals(1F, MoLangEngine.eval(scope, program).getAsNumber());
+        }
+    }
+
+    @Test
     void generatedClassesMatchTheClosuresForRandomExpressions() throws IOException {
         final Random random = new Random(0x6D6F6C616E67L);
         int compared = 0;

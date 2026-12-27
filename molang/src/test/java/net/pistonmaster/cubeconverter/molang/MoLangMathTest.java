@@ -31,6 +31,7 @@ import net.pistonmaster.cubeconverter.molang.runtime.value.Value;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -135,6 +136,165 @@ class MoLangMathTest {
         assertEquals(.25F, MoLangEngine.eval(scope, "math.ease_in_quad(0,1,0.5)").getAsNumber());
         assertEquals(2F, MoLangEngine.eval(scope, "math.inverse_lerp(5,7,9)").getAsNumber());
         assertEquals(3F, MoLangEngine.eval(scope, "math.abs(-3)").getAsNumber());
+    }
+
+    @Test
+    void roundsDegreeConversionsToFloatBeforeUsingTheResult() throws Exception {
+        final Scope scope = Scope.standard();
+        assertEquals(-8.742278E-8F, MoLangEngine.eval(scope, "math.sin(180)").getAsNumber());
+        assertEquals(16777215F / 33554432, MoLangEngine.eval(scope, "v.a=60; return math.cos(v.a);").getAsNumber());
+        assertEquals(7590385F / 262144, MoLangEngine.eval(scope, "math.acos(0.875)").getAsNumber());
+        assertEquals(9547261F / 524288, MoLangEngine.eval(scope, "math.asin(0.3125)").getAsNumber());
+        assertEquals(5398321F / 131072, MoLangEngine.eval(scope, "math.atan(0.875)").getAsNumber());
+        assertEquals(4195009F / 131072, MoLangEngine.eval(scope, "math.atan2(0.3125, 0.5)").getAsNumber());
+    }
+
+    @Test
+    void comparesMathDomainErrorsBeforeAndAfterAssignment() throws Exception {
+        final Scope scope = Scope.standard();
+        assertEquals(0F, MoLangEngine.eval(scope, "math.sqrt(-1) == 0").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "math.sqrt(-1) != math.sqrt(-1)").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "math.clamp(math.sqrt(-1), 1, 2)").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "math.inverse_lerp(1,1,2) > 1e38").getAsNumber());
+        final var script = MoLangEngine.parse("v.x=math.sqrt(-1); v.y=math.inverse_lerp(1,1,2); return v.x==0 && v.y==0;");
+        assertEquals(1F, MoLangEngine.eval(scope, script).getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, new ArrayList<>(script)).getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "math.ln(0) < -1e38").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "math.acos(2) != math.acos(2)").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "math.pow(-1,0.5) != 0").getAsNumber());
+    }
+
+    @Test
+    void distinguishesRuntimeAndConstantMathOperands() throws Exception {
+        final Scope scope = Scope.standard();
+        MoLangEngine.eval(scope, "v.zero=0; v.one=1; v.n=-1;");
+        assertEquals(1F, MoLangEngine.eval(scope, "math.mod(1,0) != 0").getAsNumber());
+        assertEquals(0F, MoLangEngine.eval(scope, "math.mod(1,v.zero)").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "math.mod(1,v.one-v.one) != 0").getAsNumber());
+        assertEquals(8F, MoLangEngine.eval(scope, "v.missing-v.missing+8").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "math.min(1,math.sqrt(v.n))").getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "math.max(math.sqrt(v.n),v.one)").getAsNumber());
+        assertTrue(Float.isNaN(MoLangEngine.eval(scope, "math.max(v.one,math.sqrt(v.n))").getAsNumber()));
+    }
+
+    @Test
+    void copiesTheSignOfLiteralZeroButTreatsRuntimeZeroAsPositive() throws Exception {
+        final Scope scope = Scope.standard();
+        final var literal = MoLangEngine.parse("math.copy_sign(1, -0.0)");
+        assertEquals(-1F, MoLangEngine.eval(scope, literal).getAsNumber());
+        assertEquals(-1F, MoLangEngine.eval(scope, new ArrayList<>(literal)).getAsNumber());
+        assertEquals(1F, MoLangEngine.eval(scope, "v.z=0; return math.copy_sign(1, -v.z);").getAsNumber());
+    }
+
+    @Test
+    void combinesConstantsAroundOneRuntimeValueBeforeRounding() throws Exception {
+        final Scope scope = Scope.standard();
+        MoLangEngine.eval(scope, "v.x=1; v.big=16777216; v.z=0;");
+        final String[] expressions = {
+                "v.x+16777216-16777216", "16777216+v.x-16777216", "v.x*16777216+1-16777216",
+                "(v.x+16777216)*2*0.5-16777216", "v.x+math.pow(2,24)-16777216",
+                "v.x+v.big-v.big", "v.x+v.big+v.z-v.big"
+        };
+        for (final String source : expressions) {
+            final var program = MoLangEngine.parse(source);
+            assertEquals(1F, MoLangEngine.eval(scope, program).getAsNumber(), source);
+            assertEquals(1F, MoLangEngine.eval(scope, new ArrayList<>(program)).getAsNumber(), source);
+        }
+        assertEquals(2F, MoLangEngine.eval(scope, "(v.x+16777216)*2-33554432").getAsNumber());
+        assertEquals(0F, MoLangEngine.eval(scope, "(v.x+16777216)/2-8388608").getAsNumber());
+        assertEquals(0F, MoLangEngine.eval(scope, "v.x+16777216+v.z-16777216").getAsNumber());
+        assertEquals(0F, MoLangEngine.eval(scope, "v.x+3-v.x").getAsNumber());
+        assertEquals(4F, MoLangEngine.eval(scope, "v.x*2+3-v.x").getAsNumber());
+        assertEquals(2F, MoLangEngine.eval(scope, "(v.x+v.big)*2-2*variable.BIG").getAsNumber());
+        assertEquals(2F, MoLangEngine.eval(scope, "(v.x+v.big)-(v.big-v.x)").getAsNumber());
+    }
+
+    @Test
+    void onlyRuntimeDividendsWithConstantDivisorsUseFloatReciprocals() throws Exception {
+        final Scope scope = Scope.standard();
+        MoLangEngine.eval(scope, "v.x=3; v.y=7;");
+        assertEquals(3F / 7F, MoLangEngine.eval(scope, "3/7").getAsNumber());
+        assertEquals(3F / 7F, MoLangEngine.eval(scope, "v.x/v.y").getAsNumber());
+        assertEquals(3F * (1F / 7F), MoLangEngine.eval(scope, "v.x/7").getAsNumber());
+        assertEquals(3F * (1F / 7F), MoLangEngine.eval(scope, "v.x/(3+4)").getAsNumber());
+    }
+
+    @Test
+    void anIdentityOperationPreservesTheOriginalValueAndItsType() throws Exception {
+        final Scope scope = Scope.standard();
+        MoLangEngine.eval(scope, "v.name='armor'; v.zero=0;");
+        for (final String source : List.of("v.name+0", "v.name-1+1", "v.name*4*0.25", "-(-v.name)",
+                "(v.name+1)*2*0.5-1", "2*v.name-v.name", "v.name*math.abs(-1)", "v.name+v.zero-v.zero")) {
+            final var program = MoLangEngine.parse(source);
+            assertEquals("armor", MoLangEngine.eval(scope, program).getAsString(), source);
+            assertEquals("armor", MoLangEngine.eval(scope, new ArrayList<>(program)).getAsString(), source);
+        }
+        assertFalse(MoLangEngine.eval(scope, "v.name/1").isString());
+        assertFalse(MoLangEngine.eval(scope, "(v.name*2)/2").isString());
+        assertFalse(MoLangEngine.eval(scope, "v.name/2*2").isString());
+        assertFalse(MoLangEngine.eval(scope, "v.name+v.zero").isString());
+    }
+
+    @Test
+    void combinedWeightsReadTheMathConstantFromTheEvaluatingScope() throws Exception {
+        final var program = MoLangEngine.parse("v.name='armor';return v.name*math.pi+1-1;");
+        final Scope scope = Scope.standard();
+        final MutableObjectBinding math = new MutableObjectBinding();
+        scope.set("math", math);
+        math.set("pi", Value.of(1F));
+        assertEquals("armor", MoLangEngine.eval(scope, program).getAsString());
+        math.set("pi", Value.of(2F));
+        assertFalse(MoLangEngine.eval(scope, program).isString());
+    }
+
+    @Test
+    void arithmeticDoesNotCancelCallsOrMoveReadsAcrossWrites() throws Exception {
+        final Scope scope = Scope.standard();
+        final MutableObjectBinding queries = new MutableObjectBinding();
+        final int[] count = {0};
+        queries.set("next", (Function<Object>) (ctx, args) -> Value.of(count[0] += (int) args.next().eval().getAsNumber()));
+        scope.set("q", queries);
+        assertEquals(-1F, MoLangEngine.eval(scope, "q.next(1)+16777216-16777216-q.next(1)").getAsNumber());
+        assertEquals(2, count[0]);
+        assertEquals(0F, MoLangEngine.eval(scope, "q.next(1)*0").getAsNumber());
+        assertEquals(3, count[0]);
+        assertEquals(1F, MoLangEngine.eval(scope, "v.x=1; return v.x+(v.x=4)-v.x;").getAsNumber());
+    }
+
+    @Test
+    void preservesLargeRandomIntegerBounds() throws Exception {
+        final Scope scope = Scope.standard();
+        assertEquals(1e30F, MoLangEngine.eval(scope, "math.random_integer(1e30, 1e30)").getAsNumber());
+        assertEquals(-1e30F, MoLangEngine.eval(scope, "math.random_integer(-1e30, -1e30)").getAsNumber());
+        final float large = MoLangEngine.eval(scope, "math.random_integer(1e31, 1e30)").getAsNumber();
+        assertTrue(large >= 1e30F && large <= 1e31F);
+        assertEquals(6e9F, MoLangEngine.eval(scope, "math.die_roll_integer(3, 2e9, 2e9)").getAsNumber());
+    }
+
+    @Test
+    void standardMathBindingsUseTheSameAngleAndRangeRulesAsCompiledCalls() {
+        final ObjectValue math = (ObjectValue) Scope.standard().get("math");
+        assertEquals(-180F, library(math, "min_angle", 180F));
+        assertEquals(0F, library(math, "lerprotate", 90F, 0F, 1F));
+        assertEquals(1F, library(math, "sign", 0F));
+        assertEquals(2F, library(math, "clamp", 5F, 3F, 2F));
+        assertEquals(1F, library(math, "die_roll", 1.5F, 1F, 1F));
+    }
+
+    @Test
+    void truncatesIntegerRollCountsAndFloorsTheBounds() throws Exception {
+        final Scope scope = Scope.standard();
+        assertEquals(4F, MoLangEngine.eval(scope, "math.die_roll_integer(2.5, 2, 2)").getAsNumber());
+        assertEquals(-6F, MoLangEngine.eval(scope, "math.die_roll_integer(3, -1.2, -1.2)").getAsNumber());
+        assertEquals(0F, MoLangEngine.eval(scope, "math.die_roll_integer(0.99, 3, 3)").getAsNumber());
+    }
+
+    @Test
+    void testsTheUpperBoundFirstForInvertedClamps() throws Exception {
+        final Scope scope = Scope.standard();
+        assertEquals(3F, MoLangEngine.eval(scope, "math.clamp(1, 3, 2)").getAsNumber());
+        assertEquals(3F, MoLangEngine.eval(scope, "v.x = 2; return math.clamp(v.x, 3, 2);").getAsNumber());
+        assertEquals(2F, MoLangEngine.eval(scope, "math.clamp(2.5, 3, 2)").getAsNumber());
     }
 
     @Test

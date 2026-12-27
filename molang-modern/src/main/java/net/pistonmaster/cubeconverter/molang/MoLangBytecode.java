@@ -965,6 +965,14 @@ final class MoLangBytecode {
                 code.labelBinding(end);
                 return zero(code, context);
             }
+            case MoLangControlFlow.WEIGHT -> {
+                if (count != 3) return null;
+                this.emit(code, arguments.get(0), Context.VALUE);
+                this.emit(code, arguments.get(1), Context.NUMBER);
+                this.emit(code, arguments.get(2), Context.NUMBER);
+                helper(code, "weight", VALUE, VALUE, ConstantDescs.CD_float, ConstantDescs.CD_float);
+                return Context.VALUE;
+            }
             case MoLangControlFlow.RETURN -> {
                 if (count != 1) {
                     return null;
