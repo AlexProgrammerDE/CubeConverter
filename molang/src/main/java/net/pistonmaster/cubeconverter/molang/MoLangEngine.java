@@ -316,35 +316,37 @@ public final class MoLangEngine {
         /** Starts a new group: later calls share fresh temporary variables and result slot until the next restart. */
         public void restart() {
             this.scope.temp = null;
+            this.scope.resolveMath = true;
             this.result.reset();
         }
 
+        private void prepare(final boolean hasCurrent, final float current) {
+            if (this.isolated) this.restart();
+            this.scope.hasCurrent = hasCurrent;
+            this.scope.currentNumber = current;
+            this.scope.current = null;
+        }
+
         public Value eval(final List<Expression> expressions) {
-            if (this.isolated) {
-                this.scope.temp = null;
-                this.result.reset();
-            }
+            this.prepare(false, 0F);
             return this.runtime.evaluate(this.scope, expressions, this.result);
         }
 
         public Value eval(final List<Expression> expressions, final float current) {
-            this.scope.current(current);
-            return this.eval(expressions);
+            this.prepare(true, current);
+            return this.runtime.evaluate(this.scope, expressions, this.result);
         }
 
         /** Evaluates like {@link #eval(List)} and converts the result to a number without boxing a numeric result. */
         public float number(final List<Expression> expressions) {
-            if (this.isolated) {
-                this.scope.temp = null;
-                this.result.reset();
-            }
+            this.prepare(false, 0F);
             return this.runtime.evaluateNumber(this.scope, expressions, this.result);
         }
 
         /** Evaluates like {@link #eval(List, float)} and converts the result like {@link #number(List)}. */
         public float number(final List<Expression> expressions, final float current) {
-            this.scope.current(current);
-            return this.number(expressions);
+            this.prepare(true, current);
+            return this.runtime.evaluateNumber(this.scope, expressions, this.result);
         }
 
     }
@@ -375,7 +377,9 @@ public final class MoLangEngine {
         private long rootsRevision = -1;
         // Most expressions never touch temporary variables, so the binding is created on first use.
         private ObjectProperty temp;
-        private final ObjectProperty math;
+        private boolean resolveMath = true;
+        private ObjectValue standard;
+        private ObjectProperty math;
         // Channels pass their current value on every evaluation, but few expressions read it, so it is boxed on use.
         private ObjectProperty current;
         private boolean hasCurrent;
@@ -385,7 +389,6 @@ public final class MoLangEngine {
             this.base = base;
             this.functions = functions;
             this.revisioned = base instanceof RevisionedScope revisionedBase ? revisionedBase : null;
-            this.math = base.get("math") instanceof ObjectValue standard ? ObjectProperty.property(MoLangMath.extend(standard), false) : null;
         }
 
         private ObjectProperty temp() {
@@ -395,10 +398,17 @@ public final class MoLangEngine {
             return this.temp;
         }
 
-        private void current(final float current) {
-            this.hasCurrent = true;
-            this.currentNumber = current;
-            this.current = null;
+        /** Resolve the library on first use in a group and keep the extension while its binding stays the same. */
+        private ObjectProperty math() {
+            if (this.resolveMath) {
+                final ObjectValue binding = this.base.get("math") instanceof ObjectValue object ? object : null;
+                if (binding != this.standard) {
+                    this.standard = binding;
+                    this.math = binding == null ? null : ObjectProperty.property(MoLangMath.extend(binding), false);
+                }
+                this.resolveMath = false;
+            }
+            return this.math;
         }
 
         private ObjectProperty current() {
@@ -419,7 +429,7 @@ public final class MoLangEngine {
             final ObjectProperty local = switch (kind) {
                 case FUNCTION -> this.functions.get(name);
                 case TEMP -> this.temp();
-                case MATH -> this.math;
+                case MATH -> this.math();
                 case THIS -> this.current();
                 default -> null;
             };
@@ -497,7 +507,7 @@ public final class MoLangEngine {
             } else if (name.equalsIgnoreCase("t") || name.equalsIgnoreCase("temp")) {
                 return this.temp();
             } else if (name.equalsIgnoreCase("math")) {
-                return this.math;
+                return this.math();
             } else if (name.equalsIgnoreCase("this")) {
                 return this.current();
             }
@@ -515,7 +525,7 @@ public final class MoLangEngine {
             entries.putAll(this.functions);
             entries.put("temp", this.temp());
             entries.put("t", this.temp());
-            if (this.math != null) {
+            if (this.math() != null) {
                 entries.put("math", this.math);
             }
             if (this.current() != null) {
