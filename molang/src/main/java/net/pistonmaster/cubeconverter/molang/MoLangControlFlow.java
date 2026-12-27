@@ -93,8 +93,12 @@ final class MoLangControlFlow {
     MoLangControlFlow() {
     }
 
+    static boolean constantNumber(final List<Expression> expressions) {
+        return expressions.size() == 1 && constantNumber(expressions.get(0), 0);
+    }
+
     static Lowered lower(final List<Expression> expressions) throws IOException {
-        if (expressions.size() == 1 && constantNumber(expressions.get(0), 0)) {
+        if (constantNumber(expressions)) {
             return new Lowered(List.of(quiet(expressions.get(0))));
         }
         return new Lowered(lower(expressions, 0));

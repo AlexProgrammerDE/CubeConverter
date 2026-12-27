@@ -20,7 +20,7 @@ public record AnimationClip(AnimationTiming timing, Map<String, BoneTrack> bones
     }
 
     public static JsonDecoder<AnimationClip> decoder(Limits limits) {
-        var tracks = BoneTrackReader.decoder(limits.keysPerChannel, limits.seconds).members(0, limits.bones);
+        var tracks = BoneTrackReader.playback(limits.keysPerChannel, limits.seconds).members(0, limits.bones);
         var timeline = AnimationEvents.decoder(false, limits.events, limits.seconds);
         return JsonDecoder.object(input -> {
             var timing = AnimationTimingReader.DECODER.decode(input);
