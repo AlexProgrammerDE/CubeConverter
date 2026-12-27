@@ -128,6 +128,17 @@ class MoLangBytecodeTest {
     }
 
     @Test
+    void generatedEmptyArrayAccessEvaluatesTheIndexOnce() throws IOException {
+        final Scope scope = scope(true);
+        final var arrays = new MutableObjectBinding();
+        arrays.set("empty", ArrayValue.of());
+        scope.set("array", arrays);
+        final var program = MoLangEngine.parse("v.n=0; v.x=array.empty[v.n=v.n+1]; return v.n+v.x;");
+        assertTrue(MoLangBytecode.compile((MoLangControlFlow.Lowered) program));
+        assertEquals(1F, MoLangEngine.eval(scope, program).getAsNumber());
+    }
+
+    @Test
     void generatesStatementsTooLargeForOneMethod() throws IOException {
         // One statement of 512 terms exceeds HotSpot's method size limit unless its parts get their own methods.
         compare("return " + sum(512, i -> "(v.a * 0.5 + t.x * v.b - math.pow(v.c, 2) + " + i + ")") + ";", true);

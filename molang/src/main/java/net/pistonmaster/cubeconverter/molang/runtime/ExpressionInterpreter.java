@@ -198,13 +198,7 @@ public final class ExpressionInterpreter<T> implements ExpressionVisitor<Value>,
     public @NotNull Value visitArrayAccess(final @NotNull ArrayAccessExpression expression) {
         final Value array = expression.array().visit(this);
         final Value index = expression.index().visit(this);
-        if (!(array instanceof ArrayValue)) {
-            return Value.nil();
-        } else {
-            final Value[] values = ((ArrayValue) array).values();
-            final int validIndex = Math.max(0, (int) index.getAsNumber()) % values.length;
-            return values[validIndex];
-        }
+        return array instanceof ArrayValue values ? values.get(index) : Value.nil();
     }
 
     @Override

@@ -30,6 +30,20 @@ class ActorLayersTest {
         assertNull(tint.alpha());
     }
 
+    @Test void appliesCaseInsensitiveBonePatternsInDeclarationOrder() {
+        var controller = BedrockControllerParser.parse("""
+            {"render_controllers":{"controller.render.a":{"geometry":"geometry.a","textures":["texture.a"],
+             "part_visibility":[{"*":false},{"B*":true},{"BODY_tip":false},{"ARM":true}]}}}
+            """).get(0);
+        var entity = BedrockEntityData.builder("a").controllers(List.of(new BedrockActorData.RenderController("a","1"))).build();
+        var layer = RenderEvaluation.layers(entity, Map.of("a", controller), source -> source, arrays -> {},
+                source -> switch (source) { case "true" -> 1f; case "false" -> 0f; default -> Float.parseFloat(source); }).get(0);
+        assertTrue(layer.visible("body", false));
+        assertFalse(layer.visible("body_Tip", true));
+        assertTrue(layer.visible("arm", false));
+        assertFalse(layer.visible("leg", true));
+    }
+
     @Test void acceptsNamedAxesAndTruncatesNumericAxes() {
         var offsets = Map.of("tip", new GeometryQueries.Pivot(2, 4, 6));
         assertEquals(6, GeometryQueries.pivot(offsets, List.of("tip","z")));

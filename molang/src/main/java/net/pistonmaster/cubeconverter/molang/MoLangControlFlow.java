@@ -579,11 +579,7 @@ final class MoLangControlFlow {
     }
 
     private static Value index(final Value source, final float position) {
-        if (!(source instanceof ArrayValue list)) {
-            return Value.nil();
-        }
-        final Value[] items = list.values();
-        return items[Math.max(0, (int) position) % items.length];
+        return source instanceof ArrayValue list ? list.get(position) : Value.nil();
     }
 
     private static boolean equal(final Value first, final Value second) {
