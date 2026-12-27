@@ -62,8 +62,8 @@ test("pack textures resolve JPEG extensions without guessing another directory",
   }
 });
 
-test("compiled poses retain their matrices across animation samples", () => {
-  const viewer = new Viewer(
+function armViewer() {
+  return new Viewer(
     JSON.stringify({
       format_version: "1.12.0",
       "minecraft:geometry": [
@@ -75,6 +75,57 @@ test("compiled poses retain their matrices across animation samples", () => {
     }),
     0,
   );
+}
+
+test("Molang uses float intermediates when selecting an animation branch", () => {
+  const viewer = armViewer();
+  expect(viewer.evaluate("math.sin(q.anim_time * 90) == 1 ? 7 : 3", 1)).toBe(7);
+  expect(viewer.evaluate("math.cos(90) < 0", 0)).toBe(1);
+  expect(viewer.evaluate("(16777216 + q.anim_time) - 16777216", 1)).toBe(1);
+  expect(viewer.evaluate("v.big=16777216;return (v.big+q.anim_time)-16777216;", 1)).toBe(0);
+});
+
+test("controller variables compare at the same precision as Molang expressions", () => {
+  const viewer = armViewer();
+  viewer.actor(
+    JSON.stringify({
+      actor: {
+        "minecraft:client_entity": {
+          description: {
+            identifier: "demo:test",
+            animations: { root: "controller.animation.root" },
+            scripts: { animate: ["root"] },
+          },
+        },
+      },
+      versions: { "controller.animation.root": "1.21.0" },
+      controllers: {
+        "controller.animation.root": {
+          states: { default: { variables: { speed: { input: 3, remap_curve: { "0": 0, "5": 1 } } } } },
+        },
+      },
+    }),
+  );
+  viewer.sample(0, 0, {});
+  expect(viewer.evaluate("v.speed == 3 / 5", 0)).toBe(1);
+});
+
+test("viewer inputs and bone transforms use the same float precision as the JVM", () => {
+  const viewer = armViewer();
+  viewer.animate(
+    JSON.stringify({
+      loop: true,
+      bones: { arm: { position: [2, 3, 4], rotation: [10, 20, 30], scale: [2, 3, 4] } },
+    }),
+  );
+  expect(viewer.sample(0, 0, {}).poses["geometry.test"][0][0]).toBe(Math.fround(1.6275953));
+  viewer.sample(0.6, 0.6, { health: 0.6 });
+  expect(viewer.evaluate("q.life_time == 3/5 && q.ground_speed == 3/5 && q.health == 3/5", 0)).toBe(1);
+  expect(viewer.evaluate("q.anim_time == 3/5", 0.6)).toBe(1);
+});
+
+test("compiled poses retain their matrices across animation samples", () => {
+  const viewer = armViewer();
   viewer.animate(
     JSON.stringify({
       bones: { arm: { position: [0, "q.anim_time * q.ground_speed", 0], scale: 2 } },

@@ -45,6 +45,7 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -60,6 +61,7 @@ final class MoLangControlFlow {
     static final String READ = "\0viabedrock_read";
     static final String COALESCE = "\0viabedrock_coalesce";
     static final String EQUAL = "\0viabedrock_equal";
+    static final String WEIGHT = "\0viabedrock_weight";
     static final String LOOP = "\0viabedrock_loop";
     static final String FOR_EACH = "\0viabedrock_for_each";
     static final String CONTINUE = "\0viabedrock_continue";
@@ -108,10 +110,11 @@ final class MoLangControlFlow {
         return List.copyOf(result);
     }
 
-    private static Expression lower(final Expression expression, final int depth) throws IOException {
+    private static Expression lower(final Expression original, final int depth) throws IOException {
         if (depth > MoLangParser.MAX_NESTING) {
             throw new IOException("The Molang expression is too deeply nested");
         }
+        final Expression expression = MoLangArithmetic.simplify(original, depth);
         if (constantNumber(expression, depth)) {
             return load(quiet(expression));
         }
@@ -143,7 +146,22 @@ final class MoLangControlFlow {
             } else if (control.equals("for_each")) {
                 return load(call(FOR_EACH, arguments));
             }
-            return load(new CallExpression(callee(function.function(), depth + 1), List.copyOf(arguments)));
+            Expression callee = callee(function.function(), depth + 1);
+            if (math && callee instanceof AccessExpression access && arguments.size() >= 2
+                    && !constantNumber(function.arguments().get(1), depth + 1)) {
+                if (access.property().equalsIgnoreCase("mod")) {
+                    // Only the runtime divisor instruction guards a zero modulus.
+                    callee = new AccessExpression(access.object(), MoLangMath.RUNTIME_MOD);
+                } else if (access.property().equalsIgnoreCase("copy_sign")) {
+                    // Bedrock retains the sign of a constant zero but treats a runtime zero as positive.
+                    callee = new AccessExpression(access.object(), MoLangMath.RUNTIME_COPY_SIGN);
+                } else if ((access.property().equalsIgnoreCase("min") || access.property().equalsIgnoreCase("max"))
+                        && constantNumber(function.arguments().get(0), depth + 1)) {
+                    // A single immediate sits on the right, which breaks ties for unordered operands.
+                    Collections.swap(arguments, 0, 1);
+                }
+            }
+            return load(new CallExpression(callee, List.copyOf(arguments)));
         } else if (expression instanceof BinaryExpression binary) {
             if (binary.op() == BinaryExpression.Op.ASSIGN) {
                 final Expression value = temporary(binary.left()) && constantNumber(binary.right(), depth + 1)
@@ -152,6 +170,12 @@ final class MoLangControlFlow {
             }
             if (binary.op() == BinaryExpression.Op.NULL_COALESCE) {
                 return call(COALESCE, List.of(lower(binary.left(), depth + 1), lower(binary.right(), depth + 1)));
+            }
+            if (binary.op() == BinaryExpression.Op.DIV && constantNumber(binary.right(), depth + 1)) {
+                // A constant divisor becomes a float reciprocal. Keep the product separate:
+                // even division by one forces a numeric result.
+                final Expression reciprocal = quiet(new BinaryExpression(BinaryExpression.Op.DIV, FloatExpression.ONE, binary.right()));
+                return load(new BinaryExpression(BinaryExpression.Op.MUL, lower(binary.left(), depth + 1), reciprocal));
             }
             if (binary.op() == BinaryExpression.Op.CONDITIONAL) {
                 return new BinaryExpression(binary.op(), lower(binary.left(), depth + 1), lower(binary.right(), depth + 1));
@@ -240,6 +264,7 @@ final class MoLangControlFlow {
             return unary.op() != UnaryExpression.Op.RETURN && constantNumber(unary.expression(), depth + 1);
         }
         if (expression instanceof BinaryExpression binary) {
+            if (cancels(binary)) return true;
             return binary.op() != BinaryExpression.Op.ASSIGN && binary.op() != BinaryExpression.Op.ARROW
                 && binary.op() != BinaryExpression.Op.NULL_COALESCE
                 && constantNumber(binary.left(), depth + 1) && constantNumber(binary.right(), depth + 1);
@@ -258,12 +283,40 @@ final class MoLangControlFlow {
         return false;
     }
 
+    static Expression numericConstant(final Expression expression, final int depth) {
+        return constantNumber(expression, depth) ? quiet(expression) : null;
+    }
+
+    static String variableKey(final Expression value) {
+        if (!(value instanceof AccessExpression access) || !(access.object() instanceof IdentifierExpression owner)
+                || !variable(owner)) return null;
+        // The accepted roots are v/variable, t/temp and c/context.
+        return owner.name().charAt(0) + access.property().toLowerCase(Locale.ROOT);
+    }
+
+    // Bedrock folds x - x for a direct variable even when its value is not finite.
+    // Do not discard calls or index expressions, which may have side effects.
+    private static boolean cancels(final BinaryExpression binary) {
+        final Expression right;
+        if (binary.op() == BinaryExpression.Op.SUB) {
+            right = binary.right();
+        } else if (binary.op() == BinaryExpression.Op.ADD && binary.right() instanceof UnaryExpression negated
+                && negated.op() == UnaryExpression.Op.ARITHMETICAL_NEGATION) {
+            right = negated.expression();
+        } else {
+            return false;
+        }
+        final String left = variableKey(binary.left());
+        return left != null && left.equals(variableKey(right));
+    }
+
     /**
      * Fold literal subtrees only after deciding which operations update Bedrock's result slot.
      * Math bindings can differ between scopes that share the same compiled expression.
      */
-    private static Expression quiet(final Expression expression) {
+    static Expression quiet(final Expression expression) {
         if (expression instanceof BinaryExpression binary) {
+            if (cancels(binary)) return FloatExpression.ZERO;
             final Expression left = quiet(binary.left());
             final Expression right = quiet(binary.right());
             if (left instanceof FloatExpression a && right instanceof FloatExpression b) {
@@ -406,6 +459,8 @@ final class MoLangControlFlow {
                 return right.eval();
             }
         });
+        bind.accept(WEIGHT, (Function<Object>) (context, arguments) -> weight(arguments.next().eval(),
+                arguments.next().eval().getAsNumber(), arguments.next().eval().getAsNumber()));
         bind.accept(RETURN, (Function<Object>) (ignoredContext, arguments) -> {
             throw new FlowSignal(FlowKind.RETURN, arguments.next().eval());
         });
@@ -561,6 +616,10 @@ final class MoLangControlFlow {
     }
 
     /** Whether a loop continues after a body ended by a signal. Signals other than break and continue propagate. */
+    private static Value weight(final Value value, final float factor, final float offset) {
+        return factor == 1F && offset == 0F ? value : NumberValue.of(value.getAsNumber() * factor + offset);
+    }
+
     private static boolean continues(final FlowSignal signal) {
         return switch (signal.kind) {
             case BREAK -> false;
@@ -1177,6 +1236,13 @@ final class MoLangControlFlow {
                         return right.eval(frame);
                     }
                 };
+            }
+            case WEIGHT -> {
+                if (count != 3) return null;
+                final Node value = compile(arguments.get(0));
+                final Node factor = compile(arguments.get(1));
+                final Node offset = compile(arguments.get(2));
+                return frame -> weight(value.eval(frame), factor.number(frame), offset.number(frame));
             }
             case RETURN -> {
                 if (count != 1) {
