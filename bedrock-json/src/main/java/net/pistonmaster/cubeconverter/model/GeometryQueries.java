@@ -21,7 +21,10 @@
 
 package net.pistonmaster.cubeconverter.model;
 
+import net.pistonmaster.cubeconverter.model.element.Bone;
+import net.pistonmaster.cubeconverter.model.element.GeometryBounds;
 import net.pistonmaster.cubeconverter.model.impl.bedrock.BedrockGeometryModel;
+import net.pistonmaster.cubeconverter.util.element.Vec3;
 
 import java.util.HashMap;
 import java.util.List;
@@ -38,6 +41,44 @@ public final class GeometryQueries {
             pivots.put(nativeName(bone.getName()), new Pivot(pivot.getX(), pivot.getY(), pivot.getZ()));
         }
         return Map.copyOf(pivots);
+    }
+
+    /** Native locator offsets are relative to the owning bone's rest pivot in model coordinates. */
+    public static Map<String, Pivot> locatorOffsets(BedrockGeometryModel geometry) {
+        final Map<String, Pivot> offsets = new HashMap<>();
+        for (final var bone : geometry.bones()) {
+            final var pivot = bone.getPivot();
+            bone.getGeometry().locators().forEach((name, locator) -> {
+                final var offset = locator.offset().subtract(pivot);
+                offsets.putIfAbsent(nativeName(name), new Pivot(offset.getX(), offset.getY(), offset.getZ()));
+            });
+        }
+        return Map.copyOf(offsets);
+    }
+
+    /** Unlike the default pivot query, bone_origin measures Y down from model height 24. */
+    public static Vec3 origin(final Bone bone) {
+        final var pivot = bone.getPivot();
+        return new Vec3(pivot.getX(), 24 - pivot.getY(), pivot.getZ());
+    }
+
+    /** Bedrock stores the rest rotation in radians and converts back to degrees for Molang. */
+    public static Vec3 rotation(final Bone bone) {
+        final var rotation = bone.getRotation().clone();
+        rotation.scale((float) Math.PI / 180);
+        rotation.scale(180 / (float) Math.PI);
+        return rotation;
+    }
+
+    /** The bone-local box includes the pivot and any inflation, before rotation. */
+    public static GeometryBounds bounds(final Bone bone) {
+        final var bounds = GeometryBounds.cubes(List.of(bone));
+        if (bounds == null) return new GeometryBounds(0, 0, 0, 0, 0, 0);
+        final var pivot = bone.getPivot();
+        return new GeometryBounds(
+                Math.min(0, bounds.minX() - pivot.getX()), Math.min(0, pivot.getY() - bounds.maxY()),
+                Math.min(0, bounds.minZ() - pivot.getZ()), Math.max(0, bounds.maxX() - pivot.getX()),
+                Math.max(0, pivot.getY() - bounds.minY()), Math.max(0, bounds.maxZ() - pivot.getZ()));
     }
 
     private static String nativeName(final String name) {

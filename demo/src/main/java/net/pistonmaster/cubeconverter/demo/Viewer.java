@@ -25,7 +25,6 @@ import net.pistonmaster.cubeconverter.data.bedrock.BedrockActorData;
 import net.pistonmaster.cubeconverter.data.bedrock.BedrockEntityOptions;
 import net.pistonmaster.cubeconverter.geometry.ModelFit;
 import net.pistonmaster.cubeconverter.geometry.PoseTransforms;
-import net.pistonmaster.cubeconverter.model.GeometryQueries;
 import net.pistonmaster.cubeconverter.model.element.Bone;
 import net.pistonmaster.cubeconverter.model.element.BoneGeometry;
 import net.pistonmaster.cubeconverter.model.element.BoneTransforms;
@@ -90,8 +89,8 @@ public final class Viewer {
     private ClipPlayer player;
     private boolean repeat;
     private boolean following = true;
-    private Map<String, GeometryQueries.Pivot> pivots;
     private final MutableObjectBinding context = new MutableObjectBinding();
+    private final BoneQueries boneQueries = new BoneQueries(queries, context);
     private BedrockEntityOptions options = BedrockEntityOptions.EMPTY;
     private String hideHeldItems;
     private Actor actor;
@@ -140,7 +139,7 @@ public final class Viewer {
     public void variant(String document, int index) {
         selected = read(document, index);
         models.put(selected.identifier(), selected);
-        resolvePivots();
+        resolveQueryableGeometry();
     }
 
     List<String> boneNames(String id) {
@@ -153,17 +152,19 @@ public final class Viewer {
         options = data.options();
         hideHeldItems = data.scripts().hideHeldItems();
         parentSetup = data.scripts().parentSetup();
-        resolvePivots();
+        boneQueries.reset();
+        boneQueries.select(model);
+        resolveQueryableGeometry();
     }
 
-    private void resolvePivots() {
+    private void resolveQueryableGeometry() {
         if (surfaces == null) return;
         var data = surfaces.entity();
         String id = options.queryableGeometry();
         if (id != null) {
             String alias = id.toLowerCase(Locale.ROOT);
             if (alias.startsWith("geometry.")) alias = alias.substring(9);
-            pivots = GeometryQueries.pivots(models.getOrDefault(data.resources().geometries().getOrDefault(alias, id), model));
+            boneQueries.select(models.getOrDefault(data.resources().geometries().getOrDefault(alias, id), model));
         }
     }
 
@@ -224,8 +225,8 @@ public final class Viewer {
         selected = ModelComposition.attach(selected, part, prefix, parent);
         parts++;
         models.put(selected.identifier(), selected);
-        pivots = GeometryQueries.pivots(selected);
-        resolvePivots();
+        boneQueries.select(selected);
+        resolveQueryableGeometry();
     }
 
     @JSExport
@@ -252,15 +253,7 @@ public final class Viewer {
         model = read(document, index);
         selected = model;
         models.put(model.identifier(), model);
-        pivots = GeometryQueries.pivots(model);
-        queries.set("get_default_bone_pivot", (Function<Object>) (ctx, args) -> {
-            if (args.length() != 2) return Value.of(0);
-            var bone = args.next().eval();
-            var axis = args.next().eval();
-            if (bone == null || axis == null) return Value.of(0);
-            return Value.of(GeometryQueries.pivot(pivots, List.of(bone.getAsString().toLowerCase(Locale.ROOT),
-                    axis.isString() ? axis.getAsString() : axis.getAsNumber())));
-        });
+        boneQueries.select(model);
         scope.set("q", queries);
         scope.set("query", queries);
         scope.set("variable", variables);
@@ -455,6 +448,8 @@ public final class Viewer {
     public float animate(String body) {
         actor = null;
         surfaces = null;
+        boneQueries.reset();
+        boneQueries.select(model);
         var clip = body.isEmpty() ? null : AnimationClip.read(PackJson.object(body),
                 1024, 4096, 1024, 3600);
         player = clip == null ? null : new ClipPlayer(this, clip);
@@ -478,10 +473,13 @@ public final class Viewer {
     void runScript(List<String> lines) {
         if (lines.isEmpty()) return;
         queries.set("key_frame_lerp_time", Value.of(0));
+        boneQueries.initializing = actor != null && !actor.started();
         try {
             actorScripts.runScript(scope, lines);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        } finally {
+            boneQueries.initializing = false;
         }
     }
 
@@ -539,6 +537,7 @@ public final class Viewer {
     Frame draw(float time, float speed, Map<String, Float> inputs) {
         effects.clear();
         if (time < previous) {
+            boneQueries.reset();
             if (player != null) player.reset();
             previous = distance = 0;
             if (actor != null) actor.reset();
@@ -669,6 +668,7 @@ public final class Viewer {
                         if (attachment != null) points.put(name, attachment.get(new float[16]));
                     });
                 }
+                boneQueries.capture(geometry, cache);
                 locators.put(geometry.identifier(), points);
                 poses.put(geometry.identifier(), matrices);
             }
