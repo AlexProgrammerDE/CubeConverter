@@ -21,6 +21,8 @@ import net.pistonmaster.cubeconverter.resource.TextureSet;
 import net.pistonmaster.cubeconverter.resource.TgaTexture;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.metadata.IIOMetadataNode;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
 import java.awt.image.BufferedImage;
@@ -37,7 +39,8 @@ public final class PackImage {
     private final byte[] bytes;
     private final String format;
     private final long maxPixels;
-    private BufferedImage image;
+    private Decoded decoded;
+    private BufferedImage texture;
 
     public PackImage(byte[] bytes, String format, long maxPixels) {
         this.bytes = bytes;
@@ -55,7 +58,7 @@ public final class PackImage {
     /** Classic rendering only needs color, even when a PBR channel is missing or corrupt. */
     public static BufferedImage materialColor(TextureSet.Resolved set, long maxPixels) throws IOException {
         if (set.definition().color() instanceof TextureSet.Image image)
-            return materialImage(set, image, 3, maxPixels);
+            return materialImage(set, image, maxPixels).samples(true);
         var rgba = ((TextureSet.Uniform) set.definition().color()).channels();
         var color = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         color.setRGB(0, 0, rgba.get(3) << 24 | rgba.get(0) << 16 | rgba.get(1) << 8 | rgba.get(2));
@@ -76,37 +79,99 @@ public final class PackImage {
 
     private static void loadLayer(Map<TextureSet.Image, BufferedImage> images, TextureSet.Resolved set,
                                   TextureSet.Channel channel, int minChannels, long maxPixels) throws IOException {
-        if (channel instanceof TextureSet.Image image)
-            images.put(image, materialImage(set, image, minChannels, maxPixels));
+        if (!(channel instanceof TextureSet.Image image)) return;
+        var decoded = materialImage(set, image, maxPixels);
+        int channels = decoded.channels();
+        if (minChannels == 1 ? channels != 1 : channels < minChannels || channels > 4)
+            throw new IOException("Invalid channel count for " + set.imagePath(image));
+        images.put(image, decoded.samples(false));
     }
 
-    private static BufferedImage materialImage(TextureSet.Resolved set, TextureSet.Image image,
-                                               int minChannels, long maxPixels) throws IOException {
+    private static Decoded materialImage(TextureSet.Resolved set, TextureSet.Image image, long maxPixels) throws IOException {
         try {
             var texture = set.texture(image);
             if (texture == null) throw new IOException("Missing texture " + set.imagePath(image));
-            return decodeLayer(texture.path(), texture.bytes(), minChannels, maxPixels);
+            var data = texture.bytes();
+            String format = format(texture.path(), data);
+            if (format == null) throw new IOException("Unknown image format for " + texture.path());
+            return new PackImage(data, format, maxPixels).decode();
         } catch (IllegalArgumentException invalid) {
             throw new IOException("Invalid material image " + image.name(), invalid);
         }
     }
 
-    private static BufferedImage decodeLayer(String path, byte[] data, int minChannels, long maxPixels) throws IOException {
-        String format = format(path, data);
-        if (format == null) throw new IOException("Unknown image format for " + path);
-        var decoded = new PackImage(data, format, maxPixels).decode();
-        int channels = decoded.channels();
-        if (minChannels == 1 ? channels != 1 : channels < minChannels || channels > 4)
-            throw new IOException("Invalid channel count for " + path);
-        return decoded.image();
+    /** Original image data, including the decoder's color model. */
+    public BufferedImage image() throws IOException {
+        return decoded().image();
     }
 
-    public synchronized BufferedImage image() throws IOException {
-        if (image == null) image = decode().image();
-        return image;
+    /** Bedrock texture samples. A single-channel texture supplies the same value for RGBA. */
+    public synchronized BufferedImage texture() throws IOException {
+        if (texture == null) texture = decoded().samples(true);
+        return texture;
     }
 
-    private record Decoded(BufferedImage image, int channels) {}
+    private synchronized Decoded decoded() throws IOException {
+        if (decoded == null) decoded = decode();
+        return decoded;
+    }
+
+    private record Decoded(BufferedImage image, int channels, int transparentGray) {
+        Decoded(BufferedImage image, int channels) {
+            this(image, channels, -1);
+        }
+
+        static Decoded read(ImageReader reader) throws IOException {
+            var image = reader.read(0);
+            var model = image.getColorModel();
+            var decoded = new Decoded(image, model.getNumComponents());
+            if (model.getPixelSize() >= 8 && model.getNumComponents() != 2) return decoded;
+            if (!reader.getFormatName().equalsIgnoreCase("png")) return decoded;
+
+            // ImageIO exposes packed grayscale as an RGB palette. With a transparency key it
+            // expands the samples to bytes but still compares them to the unscaled key.
+            var metadata = reader.getImageMetadata(0);
+            if (metadata == null || !"javax_imageio_png_1.0".equals(metadata.getNativeMetadataFormatName())) return decoded;
+            var root = (IIOMetadataNode) metadata.getAsTree(metadata.getNativeMetadataFormatName());
+            var header = (IIOMetadataNode) root.getElementsByTagName("IHDR").item(0);
+            if (!"Grayscale".equals(header.getAttribute("colorType"))) return decoded;
+            int depth = Integer.parseInt(header.getAttribute("bitDepth"));
+            if (depth >= 8) return decoded;
+            var key = (IIOMetadataNode) root.getElementsByTagName("tRNS_Grayscale").item(0);
+            if (key == null) return new Decoded(image, 1);
+            int transparent = Integer.parseInt(key.getAttribute("gray"));
+            return new Decoded(image, 2, transparent * 255 / ((1 << depth) - 1));
+        }
+
+        BufferedImage samples(boolean texture) {
+            var raster = image.getRaster();
+            int bits = raster.getSampleModel().getSampleSize(0);
+            boolean gray = channels == 1 || image.getColorModel().getNumColorComponents() == 1;
+            if (!gray && bits != 16) return image;
+            boolean hasAlpha = image.getColorModel().hasAlpha();
+
+            // ImageIO converts linear gray to sRGB in getRGB and rounds 16-bit components.
+            // Bedrock reads intensities directly and discards the low byte of 16-bit samples.
+            int shift = Math.max(0, bits - 8);
+            int scale = bits < 8 ? 255 / ((1 << bits) - 1) : 1;
+            var result = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_ARGB);
+            int[] row = new int[image.getWidth()];
+            for (int y = 0; y < image.getHeight(); y++) {
+                for (int x = 0; x < row.length; x++) {
+                    int red = raster.getSample(x, y, 0) * scale >>> shift;
+                    int green = gray ? red : raster.getSample(x, y, 1) >>> shift;
+                    int blue = gray ? red : raster.getSample(x, y, 2) >>> shift;
+                    int alpha = 255;
+                    if (channels == 1) alpha = texture ? red : 255;
+                    else if (transparentGray >= 0) alpha = red == transparentGray ? 0 : 255;
+                    else if (hasAlpha) alpha = raster.getSample(x, y, gray ? 1 : 3) >>> shift;
+                    row[x] = alpha << 24 | red << 16 | green << 8 | blue;
+                }
+                result.setRGB(0, y, row.length, 1, row, 0, row.length);
+            }
+            return result;
+        }
+    }
 
     private Decoded decode() throws IOException {
         if ("tga".equals(format)) {
@@ -125,8 +190,7 @@ public final class PackImage {
                 int height = reader.getHeight(0);
                 if (width <= 0 || height <= 0 || (long) width * height > maxPixels)
                     throw new IllegalArgumentException("Image dimensions " + width + "x" + height + " exceed the decoding limit");
-                var result = reader.read(0);
-                return new Decoded(result, result.getColorModel().getNumComponents());
+                return Decoded.read(reader);
             } finally {
                 reader.dispose();
             }
