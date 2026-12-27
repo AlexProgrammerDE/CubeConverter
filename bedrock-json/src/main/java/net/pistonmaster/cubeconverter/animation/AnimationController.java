@@ -5,6 +5,7 @@ import com.google.gson.JsonPrimitive;
 import net.pistonmaster.cubeconverter.codec.JsonCodecs;
 import net.pistonmaster.cubeconverter.codec.JsonDecoder;
 import net.pistonmaster.cubeconverter.resource.BedrockCodecs;
+import net.pistonmaster.cubeconverter.resource.BedrockNames;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -133,8 +134,13 @@ public record AnimationController(String initial, Map<String, State> states) imp
         var variables = VARIABLE.nonEmptyMap(Integer.MAX_VALUE);
         return in -> {
             var definitions = in.field("states").object();
-            JsonDecoder<Transition> transition = ExpressionReader.CODEC.singletonEntry(Transition::new)
-                    .validateWithContext(definitions, (ctx, t) -> ctx.parameters().has(t.target()), "known transition target");
+            // Transitions take the first matching state in lexical order. The initial state is exact.
+            var targets = new LinkedHashMap<String, String>();
+            for (String name : definitions.keySet())
+                targets.merge(BedrockNames.lowercase(name), name, (a, b) -> a.compareTo(b) < 0 ? a : b);
+            JsonDecoder<Transition> transition = ExpressionReader.CODEC.singletonEntry((name, expression) ->
+                    new Transition(targets.get(BedrockNames.lowercase(name)), expression))
+                    .validate(t -> t.target() != null, "known transition target");
             JsonDecoder<State> stateDecoder = state -> {
                 var fade = state.get("blend_transition", blend, Blend.NONE);
                 return new State(state.get("animations", references, List.of()),

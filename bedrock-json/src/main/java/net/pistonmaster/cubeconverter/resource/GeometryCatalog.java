@@ -64,9 +64,12 @@ public final class GeometryCatalog {
                         group.add(model);
                 }
             }
-            local.forEach((name, values) -> index.put(name, List.copyOf(values)));
+            local.forEach((name, values) -> {
+                index.remove(name);
+                index.put(name, List.copyOf(values));
+            });
         }
-        models = Map.copyOf(index);
+        models = BedrockNames.index(index);
     }
 
     public Set<String> names() { return models.keySet(); }

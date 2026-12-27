@@ -1,4 +1,4 @@
-import { collect, type Library } from "./actors";
+import { collect, resourceKey, type Library } from "./actors";
 import { parse, type ParseError } from "jsonc-parser";
 import { unzipSync } from "fflate";
 import { Studio, Viewer } from "./runtime";
@@ -286,7 +286,10 @@ export async function read(files: File[], selected: string[] = []) {
       }
       for (const doc of result.actors) collect(pack, doc);
       for (const [label, body] of Object.entries(result.clips)) {
-        if (label.startsWith("animation.") || (body && typeof body === "object" && "bones" in body))
+        if (
+          resourceKey(label).startsWith("animation.") ||
+          (body && typeof body === "object" && "bones" in body)
+        )
           pack.clips.push({ label, body: JSON.stringify(body) });
       }
       for (const label of Object.keys(result.geometry)) {

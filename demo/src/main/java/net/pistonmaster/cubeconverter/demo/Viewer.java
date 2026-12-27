@@ -88,6 +88,7 @@ public final class Viewer {
     private final MutableObjectBinding queries = new MutableObjectBinding();
     private PackSettings settings = new PackSettings(List.of());
     private final Map<String, List<Expression>> scripts = new HashMap<>();
+    private final Map<String, String> modelNames = new HashMap<>();
     private final MoLangEngine.Evaluation evaluator;
     private final MoLangEngine.CompiledExpressions actorScripts = new MoLangEngine.CompiledExpressions();
     private ClipPlayer player;
@@ -136,6 +137,7 @@ public final class Viewer {
         var input = ModelInput.decoder(index).decode(PackJson.parse(document));
         if (input.item != null) imported = input.item;
         if (input.legacy) legacy.add(input.geometry.identifier());
+        modelNames.put(BedrockNames.lowercase(input.geometry.identifier()), input.geometry.identifier());
         return input.geometry;
     }
 
@@ -161,14 +163,20 @@ public final class Viewer {
         resolveQueryableGeometry();
     }
 
+    String modelName(String id) {
+        return modelNames.getOrDefault(BedrockNames.lowercase(id), id);
+    }
+
     private void resolveQueryableGeometry() {
         if (surfaces == null) return;
+        surfaces.bindGeometry();
         var data = surfaces.entity();
         String id = options.queryableGeometry();
         if (id != null) {
-            String alias = id.toLowerCase(Locale.ROOT);
+            String alias = BedrockNames.lowercase(id);
             if (alias.startsWith("geometry.")) alias = alias.substring(9);
-            boneQueries.select(models.getOrDefault(data.resources().geometries().getOrDefault(alias, id), model));
+            String reference = data.resources().geometries().getOrDefault(alias, id);
+            boneQueries.select(models.getOrDefault(modelName(reference), model));
         }
     }
 

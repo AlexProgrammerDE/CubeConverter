@@ -874,4 +874,48 @@ class ViewerTest {
         assertArrayEquals(new float[]{5, -17, 9}, new float[]{pose[0][12], pose[0][13], pose[0][14]});
         assertArrayEquals(new float[]{2, -21, 4}, new float[]{pose[1][12], pose[1][13], pose[1][14]});
     }
+
+    @Test
+    void mixedCaseActorReferencesPlayTheSelectedClipAndDrawTheLastDeclaredSurface() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "geometry":{"default":"geometry.test"},"textures":{"first":"skin","second":"armor"},
+                  "render_controllers":["controller.render.test"],"scripts":{"animate":["run"]},
+                  "animations":{"RUN":"controller.animation.test","step":"animation.test"}}}},
+                 "controllers":{"controller.animation.Test":{"states":{"default":{"animations":["STEP"]}}}},
+                 "clips":{"animation.Test":{"bones":{"arm":{"position":[0,3,0]}}},"animation.Other":{"bones":false}},
+                 "render_controllers":{
+                   "controller.render.test":{"geometry":"Geometry.default","textures":["Texture.first"]},
+                   "controller.render.TEST":{"geometry":"Geometry.default","textures":["Texture.second"]}}}
+                """);
+        var frame = viewer.draw(0, 0, Map.of());
+        assertEquals(3, frame.poses().get("geometry.test")[0][13]);
+        assertEquals(List.of("armor"), frame.layers().getFirst().textures());
+    }
+
+    @Test
+    void mixedCaseVariantsUseTheModelIdentifierForDrawsBindingsAndBoneQueries() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "geometry":{"default":"GEOMETRY.TEST","other":"GEOMETRY.ALT"},
+                  "queryable_geometry":"geometry.OTHER","textures":{"skin":"skin"},
+                  "render_controllers":["controller.render.test"]}}},
+                 "render_controllers":{"controller.render.test":{
+                   "geometry":"Geometry.other","textures":["Texture.skin"],
+                   "light_color_multiplier":"q.get_locator_offset('choice',0)"}}}
+                """);
+        viewer.variant("""
+                {"format_version":"1.12.0","minecraft:geometry":[{
+                  "description":{"identifier":"geometry.Alt"},
+                  "bones":[{"name":"arm","locators":{"choice":[1,0,0]}}]}]}
+                """, 0);
+        var frame = viewer.draw(0, 0, Map.of());
+        var layer = frame.layers().getFirst();
+        assertEquals("geometry.Alt", layer.geometry());
+        assertTrue(frame.poses().containsKey(layer.geometry()));
+        assertEquals(1, layer.light());
+        assertTrue(JsonParser.parseString(viewer.bindings()).getAsJsonObject().has(layer.geometry()));
+    }
 }

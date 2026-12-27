@@ -11,8 +11,8 @@ import net.pistonmaster.cubeconverter.codec.JsonCodec;
 import net.pistonmaster.cubeconverter.codec.JsonCodecs;
 import net.pistonmaster.cubeconverter.codec.JsonDecoder;
 import net.pistonmaster.cubeconverter.codec.JsonEncoder;
+import net.pistonmaster.cubeconverter.resource.BedrockNames;
 
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,15 +46,10 @@ public abstract sealed class BedrockActorData permits BedrockEntityData, Bedrock
     public record ResourceBindings(Map<String, String> materials, Map<String, String> animations,
                                    Map<String, String> textures, Map<String, String> geometries) {
         public ResourceBindings {
-            materials = snapshot(materials);
-            animations = snapshot(animations);
-            textures = snapshot(textures);
-            geometries = snapshot(geometries);
-        }
-
-        // The first alias wins when multiple names resolve to the same resource.
-        private static Map<String, String> snapshot(Map<String, String> values) {
-            return Collections.unmodifiableMap(new LinkedHashMap<>(values));
+            materials = BedrockNames.dictionary(materials);
+            animations = BedrockNames.dictionary(animations);
+            textures = BedrockNames.dictionary(textures);
+            geometries = BedrockNames.dictionary(geometries);
         }
     }
 

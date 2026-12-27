@@ -532,8 +532,8 @@ test("an uploaded controller overrides vanilla and receives the simulated game q
       "minecraft:client_entity": {
         description: {
           identifier: "demo:custom",
-          geometry: { default: "geometry.custom" },
-          animations: { move: "controller.animation.sheep.move", walk: "animation.walk" },
+          geometry: { default: "GEOMETRY.Custom" },
+          animations: { MOVE: "controller.animation.sheep.move", walk: "ANIMATION.walk" },
           scripts: { animate: ["move"] },
         },
       },
@@ -545,10 +545,10 @@ test("an uploaded controller overrides vanilla and receives the simulated game q
     }),
     "controller.json": json({
       animation_controllers: {
-        "controller.animation.sheep.move": {
+        "controller.animation.SHEEP.move": {
           states: {
-            default: { transitions: [{ swimming: "q.is_swimming" }] },
-            swimming: { animations: ["walk"], transitions: [{ attack: "q.is_attacking" }] },
+            default: { transitions: [{ SWIMMING: "q.is_swimming" }] },
+            swimming: { animations: ["WALK"], transitions: [{ attack: "q.is_attacking" }] },
             attack: {},
           },
         },

@@ -54,7 +54,8 @@ public final class ResourceLibrary {
     public static final ResourceSchema<BedrockGeometryModel> GEOMETRIES = new ResourceSchema<>("geometry",
             ResourceDocument::geometries, (input, library, name) ->
             BedrockGeometryParser.parse(input.object(), library::document).stream()
-                    .filter(model -> name.equals(model.identifier())).findFirst().orElse(null));
+                    .filter(model -> BedrockNames.lowercase(name).equals(BedrockNames.lowercase(model.identifier())))
+                    .findFirst().orElse(null));
 
     public static final ResourceSchema<ClientItem> ITEMS = ResourceSchema.described("minecraft:item", ClientItem.DECODER);
     public static final ResourceSchema<ClientBiome> BIOMES = ResourceSchema.described("minecraft:client_biome", ClientBiome.DECODER);
@@ -94,9 +95,22 @@ public final class ResourceLibrary {
             ResourceDocument.named("animations"), ResourceDocument.named("animation_controllers"),
             ResourceDocument.named("render_controllers"), GEOMETRIES.discovery);
 
-    private record Key(String section, String name) {}
+    private record Key(String section, String name) {
+        private String lookup() {
+            return ResourceIndex.folded(section) ? BedrockNames.lowercase(name) : name;
+        }
 
-    private final Map<Key, Definition> index = new LinkedHashMap<>();
+        @Override public int hashCode() {
+            return 31 * section.hashCode() + lookup().hashCode();
+        }
+
+        @Override public boolean equals(Object other) {
+            return other instanceof Key key && section.equals(key.section) && lookup().equals(key.lookup());
+        }
+    }
+
+    private record Indexed(String name, Definition file) {}
+    private final Map<Key, Indexed> index = new LinkedHashMap<>();
 
     public ResourceLibrary(List<Pack> packs) {
         this(packs, List.of());
@@ -127,7 +141,10 @@ public final class ResourceLibrary {
         var renders = new LinkedHashMap<String, JsonObject>();
         var versions = new LinkedHashMap<String, String>();
         selected.forEach((key, entry) -> {
-            if (key.section.equals("geometry")) geometry.put(key.name, entry.value);
+            if (key.section.equals("geometry")) {
+                var source = GeometrySource.discover(entry.value).get(0);
+                geometry.put(source.identifier(), entry.value);
+            }
             if (input.references().isEmpty() && key.section.equals("animations"))
                 clips.put(key.name, entry.value.deepCopy());
         });
@@ -240,7 +257,8 @@ public final class ResourceLibrary {
 
     /** Names in discovery order, with the highest priority definition at each key. */
     public List<String> names(String section) {
-        return index.keySet().stream().filter(key -> key.section.equals(section)).map(Key::name).toList();
+        return index.entrySet().stream().filter(entry -> entry.getKey().section.equals(section))
+                .map(entry -> entry.getValue().name).toList();
     }
 
     private void index(Definition file, List<ResourceSchema<?>> additional) {
@@ -257,11 +275,16 @@ public final class ResourceLibrary {
     }
 
     private void put(Definition file, String section, String name, JsonObject value) {
-        index.put(new Key(section, name), file.copy(value));
+        index.put(new Key(section, name), new Indexed(name, file.copy(value)));
+    }
+
+    private Definition indexed(String section, String name) {
+        var entry = index.get(new Key(section, name));
+        return entry == null ? null : entry.file;
     }
 
     public Optional<Definition> find(String section, String name) {
-        var entry = index.get(new Key(section, name));
+        var entry = indexed(section, name);
         return entry == null ? Optional.empty() : Optional.of(entry.copy(entry.value));
     }
 
@@ -299,7 +322,7 @@ public final class ResourceLibrary {
 
     private Optional<TextureAtlas.Tile> tile(String atlas, String key) {
         if (key == null) return Optional.empty();
-        var entry = index.get(new Key("atlas", atlas));
+        var entry = indexed("atlas", atlas);
         if (entry == null) return Optional.empty();
         var data = new JsonInput(entry.value, entry.path).objectOrEmpty("texture_data");
         return Optional.ofNullable(data.get(key, TextureAtlas.OPTIONAL_TILE, null));
@@ -331,20 +354,22 @@ public final class ResourceLibrary {
 
     public <P, B, E extends Exception> Optional<RenderVisibility<P, B>> actorVisibility(
             String identifier, RenderVisibility.Compiler<P, E> compiler, Function<String, B> pattern) throws E {
-        var actor = index.get(new Key("minecraft:client_entity", identifier));
+        var actor = indexed("minecraft:client_entity", identifier);
         if (actor == null) return Optional.empty();
         return Optional.of(RenderVisibility.read(actor.value.getAsJsonObject("description"),
                 name -> find("render_controllers", name).map(Definition::value).orElse(null), compiler, pattern));
     }
 
     public Optional<BedrockGeometryModel> actorGeometry(String identifier, String alias) {
-        return find("minecraft:client_entity", identifier).map(entry -> entry.value.getAsJsonObject("description"))
-                .map(description -> description.getAsJsonObject("geometry")).map(geometry -> JsonInput.root(geometry).text(alias))
-                .flatMap(this::geometry);
+        var actor = indexed("minecraft:client_entity", identifier);
+        if (actor == null) return Optional.empty();
+        var aliases = JsonInput.root(actor.value).field("description").objectOrEmpty("geometry");
+        String key = BedrockNames.dictionaryKeys(aliases.object().keySet()).get(BedrockNames.lowercase(alias));
+        return key == null ? Optional.empty() : geometry(aliases.text(key));
     }
 
     private JsonObject document(String name) {
-        var entry = index.get(new Key(GEOMETRIES.section, name));
+        var entry = indexed(GEOMETRIES.section, name);
         return entry == null ? null : entry.value.deepCopy();
     }
 

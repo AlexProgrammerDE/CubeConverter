@@ -46,17 +46,23 @@ export function collect(pack: Pack, doc: Document) {
   if (doc.materials) library.materials.push(doc);
 }
 
+export function resourceKey(id: string) {
+  return id.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
 export function actorFor(pack: Pack, model: number) {
   if (!pack.models[model]) return undefined;
   return pack.library?.actors.find((doc) =>
-    Object.values(description(doc)?.geometry ?? {}).includes(pack.models[model].label),
+    Object.values(description(doc)?.geometry ?? {}).some(
+      (id) => resourceKey(id) === resourceKey(pack.models[model].label),
+    ),
   );
 }
 
 // Only fetch known public dependencies. Never put uploaded identifiers or file paths in URLs.
 const locations = new Map<string, string>();
 for (const [path, ids] of Object.entries(index)) {
-  for (const id of ids) locations.set(id, revision + "/resource_pack/" + path);
+  for (const id of ids) locations.set(resourceKey(id), revision + "/resource_pack/" + path);
 }
 // The 1.8 Biceson sample predates the rename and separate removal of the baby controller.
 for (const key of ["move", "baby"])
@@ -126,7 +132,7 @@ export async function resources(pack: Pack, actor: Document, playback: boolean) 
       Object.hasOwn(graph.clips, id)
     )
       continue;
-    const path = locations.get(id);
+    const path = locations.get(resourceKey(id));
     if (path) paths.add(path);
   }
   if (paths.size > 64) throw Error("Too many inherited resource files for this actor.");
