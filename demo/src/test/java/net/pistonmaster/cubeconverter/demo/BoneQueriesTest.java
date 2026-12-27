@@ -223,4 +223,21 @@ class BoneQueriesTest {
         assertEquals(1, viewer.number("v.p.s.z"));
         assertEquals(Value.of(Float.NaN).getAsNumber(), viewer.number("v.p.r.x"));
     }
+
+    @Test
+    void boneKeysFoldOnlyAsciiAndLocatorNamesKeepTheirSpelling() {
+        var viewer = new Viewer("""
+                {"format_version":"1.12.0","minecraft:geometry":[{
+                 "description":{"identifier":"geometry.actor","texture_width":32,"texture_height":32},
+                 "bones":[{"name":"NÖde","pivot":[1,1,1],"locators":{"SpOt":[6,3,1]}},
+                          {"name":"Nöde","pivot":[2,2,2]}]}]}
+                """, 0);
+        viewer.draw(0, 0, Map.of());
+        assertEquals(1, viewer.number("t.p=q.bone_origin('nÖde');return t.p.x;"));
+        assertEquals(2, viewer.number("t.p=q.bone_origin('nöde');return t.p.x;"));
+        assertEquals(0, viewer.number("t.p=q.bone_origin('NÖde');return t.p.x;"));
+        assertEquals(5, viewer.number("q.get_locator_offset('SpOt',0)"));
+        assertEquals(2, viewer.number("q.get_root_locator_offset('SpOt',1)"));
+        assertEquals(0, viewer.number("q.get_locator_offset('spot',0)"));
+    }
 }

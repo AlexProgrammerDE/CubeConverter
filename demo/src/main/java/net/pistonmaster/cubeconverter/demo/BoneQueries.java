@@ -11,6 +11,7 @@ import net.pistonmaster.cubeconverter.molang.runtime.value.MutableObjectBinding;
 import net.pistonmaster.cubeconverter.molang.runtime.value.ObjectProperty;
 import net.pistonmaster.cubeconverter.molang.runtime.value.ObjectValue;
 import net.pistonmaster.cubeconverter.molang.runtime.value.Value;
+import net.pistonmaster.cubeconverter.resource.BedrockNames;
 import net.pistonmaster.cubeconverter.util.element.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -18,7 +19,6 @@ import org.joml.Vector3f;
 
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /** The queryable model and the last complete pose, before entity and display scaling. */
@@ -81,7 +81,7 @@ final class BoneQueries {
         if (geometry == model) return;
         model = geometry;
         bones.clear();
-        for (var bone : geometry.bones()) bones.put(bone.getName().toLowerCase(Locale.ROOT), bone);
+        for (var bone : geometry.bones()) bones.put(BedrockNames.lowercase(bone.getName()), bone);
         pivots = GeometryQueries.pivots(geometry);
         offsets = GeometryQueries.locatorOffsets(geometry);
         reset();

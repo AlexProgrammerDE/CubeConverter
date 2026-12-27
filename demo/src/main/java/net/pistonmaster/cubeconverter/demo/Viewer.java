@@ -42,6 +42,7 @@ import net.pistonmaster.cubeconverter.molang.runtime.value.MutableObjectBinding;
 import net.pistonmaster.cubeconverter.molang.runtime.value.Value;
 import net.pistonmaster.cubeconverter.particle.ParticleDocument;
 import net.pistonmaster.cubeconverter.resource.AttachableIndex;
+import net.pistonmaster.cubeconverter.resource.BedrockNames;
 import net.pistonmaster.cubeconverter.resource.BoneMaterials;
 import net.pistonmaster.cubeconverter.resource.ModelComposition;
 import net.pistonmaster.cubeconverter.resource.PackJson;
@@ -595,13 +596,44 @@ public final class Viewer {
         return new BonePose().set(new Vector3f(), bindAngles(bone), new Vector3f(1), false);
     }
 
+    private record Skeleton(BedrockGeometryModel geometry, Map<String, Bone> parents, Map<String, Bone> targets) {
+        Skeleton(BedrockGeometryModel geometry) {
+            this(geometry, new HashMap<>(), new HashMap<>());
+            for (var bone : geometry.bones()) {
+                if (parents.put(bone.getName(), bone) != null) throw new IllegalArgumentException("Duplicate bone");
+                // Composed parts can introduce distinct names that fold to the same spelling.
+                String key = BedrockNames.lowercase(bone.getName());
+                targets.put(key, targets.containsKey(key) ? null : bone);
+            }
+        }
+
+        // Position scripts read the current local pivot. BonePose stores only the animation offset.
+        Vector3f position(Bone bone, Vector3fc offset) {
+            var pivot = bone.getPivot();
+            var parent = parents.get(bone.getParent());
+            var value = new Vector3f(pivot.getX(), pivot.getY(), pivot.getZ());
+            if (parent == null) value.y -= 24;
+            else {
+                var origin = parent.getPivot();
+                value.sub(origin.getX(), origin.getY(), origin.getZ());
+            }
+            return value.add(offset);
+        }
+    }
+
+    private final Map<String, Skeleton> skeletons = new LinkedHashMap<>();
+
     final class Pose {
         private final Map<Bone, BonePose> bones = new IdentityHashMap<>();
         private final Vector3f rootScale = new Vector3f(1);
 
         Pose() {
-            for (var geometry : models.values())
+            for (var geometry : models.values()) {
+                var skeleton = skeletons.get(geometry.identifier());
+                if (skeleton == null || skeleton.geometry != geometry)
+                    skeletons.put(geometry.identifier(), new Skeleton(geometry));
                 for (var bone : geometry.bones()) bones.put(bone, rest(bone));
+            }
         }
 
         void scale(float uniform, float x, float y, float z) {
@@ -609,14 +641,20 @@ public final class Viewer {
         }
 
         void apply(AnimationClip animation, float time, float weight) {
-            for (var bone : bones.keySet()) {
-                var track = animation.bones().get(bone.getName());
-                if (track == null) continue;
-                var value = bones.get(bone);
-                if (animation.timing().overridePrevious()) value.set(rest(bone));
-                value.compose(sample(track.position(), time, value.position()),
-                        sample(track.rotation(), time, value.rotation()), sample(track.scale(), time, value.scale()),
-                        track.entityRelative() && weight != 0, weight);
+            // Distinct tracks may target the same bone. Apply each one, even across model variants.
+            var reset = animation.timing().overridePrevious() ? new HashSet<Bone>() : null;
+            for (var entry : animation.bones().entrySet()) {
+                var track = entry.getValue();
+                String key = BedrockNames.lowercase(entry.getKey());
+                for (var skeleton : skeletons.values()) {
+                    var bone = skeleton.parents.getOrDefault(entry.getKey(), skeleton.targets.get(key));
+                    if (bone == null) continue;
+                    var value = bones.get(bone);
+                    if (reset != null && reset.add(bone)) value.set(rest(bone));
+                    value.compose(sample(track.position(), time, skeleton.position(bone, value.position())),
+                            sample(track.rotation(), time, value.rotation()), sample(track.scale(), time, value.scale()),
+                            track.entityRelative() && weight != 0, weight);
+                }
             }
         }
 
@@ -657,9 +695,7 @@ public final class Viewer {
             var poses = new LinkedHashMap<String, float[][]>();
             var locators = new LinkedHashMap<String, Map<String, float[]>>();
             for (var geometry : models.values()) {
-                var parents = new HashMap<String, Bone>();
-                for (var bone : geometry.bones())
-                    if (parents.put(bone.getName(), bone) != null) throw new IllegalArgumentException("Duplicate bone");
+                var parents = skeletons.get(geometry.identifier()).parents;
                 var cache = new IdentityHashMap<Bone, Matrix4f>();
                 var matrices = new float[parents.size()][16];
                 int i = 0;
