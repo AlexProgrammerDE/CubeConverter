@@ -2,6 +2,7 @@ import type { Frame } from "./scene";
 export { Viewer, Studio } from "../build/browser/viewer.js";
 
 export interface Model {
+  packSettings(declarations: string): void;
   variant(doc: string, index: number): void;
   follow(enabled: boolean): void;
   options(): string;

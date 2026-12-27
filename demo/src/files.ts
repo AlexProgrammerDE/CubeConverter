@@ -22,6 +22,7 @@ export type Pack = typeof example & {
   stack?: { files: File[]; layers: Layer[]; problems: string[] };
   variants?: { files: File[]; selected: string[]; folders: [string, string][][] };
   library?: Library;
+  settings?: unknown[];
   javaModels?: Set<string>;
   skeletons?: typeof example.models;
   paths?: Record<string, string>;
@@ -236,7 +237,12 @@ export async function read(files: File[], selected: string[] = []) {
         subpack: selected[i] ?? "",
       }));
       let result: {
-        views: { index: number; paths: Record<string, string> }[];
+        views: {
+          index: number;
+          paths: Record<string, string>;
+          settings?: unknown[];
+          settingsError?: string;
+        }[];
         visible: [number, string, string][];
       };
       try {
@@ -252,8 +258,10 @@ export async function read(files: File[], selected: string[] = []) {
       }
       const { views, visible } = result;
       const assets = archives.map(() => new Map<string, Asset>());
-      for (const { index, paths } of views) {
+      for (const { index, paths, settings, settingsError } of views) {
         const { file, entries } = archives[index];
+        if (settingsError) stack.problems.push(file.name + " · Invalid settings · " + settingsError);
+        if (settings) (pack.settings ??= []).push(...settings);
         const layer: Layer = { name: file.name, file, archive: index, assets: [] };
         stack.layers.push(layer);
         for (const name of Object.keys(paths).sort()) {

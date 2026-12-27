@@ -113,6 +113,7 @@ public final class PackResources {
     });
     private final Supplier<Map<String, BlockCulling>> culling = lazy(() -> blockCulling(Integer.MAX_VALUE));
     private final Supplier<PackSounds> sounds = lazy(this::loadSounds);
+    private final Supplier<PackSettings> settings = lazy(this::loadSettings);
     private final Map<String, Map<String, String>> translations = new ConcurrentHashMap<>();
     private final Map<String, LanguageTable> languages = new ConcurrentHashMap<>();
     private final Supplier<List<List<File>>> documents = lazy(this::discover);
@@ -333,6 +334,19 @@ public final class PackResources {
     }
 
     public PackSounds sounds() { return sounds.get(); }
+
+    public PackSettings settings() { return settings.get(); }
+
+    private PackSettings loadSettings() {
+        var result = new ArrayList<PackManifestReader.Setting>();
+        for (var layer : layers) {
+            String path = PackLayout.manifest(layer.files);
+            if (path == null) continue;
+            var file = new File(layer, path);
+            read(file, () -> result.addAll(PackManifestReader.DOCUMENT.decode(file.json()).clientSettings()));
+        }
+        return new PackSettings(result);
+    }
 
     /** Resolve the requested locale across the entire stack before falling back to English. */
     public LanguageTable language(String locale) {

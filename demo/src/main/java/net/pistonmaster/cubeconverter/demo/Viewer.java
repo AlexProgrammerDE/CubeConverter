@@ -48,6 +48,7 @@ import net.pistonmaster.cubeconverter.resource.PackJson;
 import net.pistonmaster.cubeconverter.resource.PackLayout;
 import net.pistonmaster.cubeconverter.resource.PackManifest;
 import net.pistonmaster.cubeconverter.resource.PackManifestReader;
+import net.pistonmaster.cubeconverter.resource.PackSettings;
 import net.pistonmaster.cubeconverter.resource.ResourceLibrary;
 import net.pistonmaster.cubeconverter.resource.ResourceStack;
 import net.pistonmaster.cubeconverter.resource.TextureAtlas;
@@ -84,6 +85,7 @@ public final class Viewer {
     private final BedrockGeometryModel model;
     private final Scope scope = Scope.standard();
     private final MutableObjectBinding queries = new MutableObjectBinding();
+    private PackSettings settings = new PackSettings(List.of());
     private final Map<String, List<Expression>> scripts = new HashMap<>();
     private final MoLangEngine.Evaluation evaluator;
     private final MoLangEngine.CompiledExpressions actorScripts = new MoLangEngine.CompiledExpressions();
@@ -265,6 +267,12 @@ public final class Viewer {
                 default -> "";
             });
         });
+        queries.set("get_pack_setting", (Function<Object>) (ctx, args) ->
+                Value.of(args.length() == 1 ? settings.slider(settingName(args)) : 0F));
+        queries.set("is_pack_setting_enabled", (Function<Object>) (ctx, args) ->
+                Value.of(args.length() == 1 && settings.enabled(settingName(args))));
+        queries.set("is_pack_setting_selected", (Function<Object>) (ctx, args) ->
+                Value.of(args.length() == 2 && settings.selected(settingName(args), settingName(args))));
         context.set("is_first_person", Value.of(false));
         scope.set("c", context);
         scope.set("context", context);
@@ -282,7 +290,8 @@ public final class Viewer {
             JsonCodecs.JSON.fieldOf("transform", Part::transform), Part::new);
 
     private record Source(int pack, String path) {}
-    private record Archive(PackManifest manifest, Map<String, Source> files) implements ResourceStack.Pack<Source> {}
+    private record Archive(PackManifest manifest, Map<String, Source> files,
+                           PackManifestReader.Document document) implements ResourceStack.Pack<Source> {}
 
     @JSExport
     public static String compiledParticle(byte[] bytes) throws IOException {
@@ -326,6 +335,16 @@ public final class Viewer {
         return PackLayout.manifest(JsonCodecs.TEXT.list().decode(JsonParser.parseString(paths)));
     }
 
+    private static String settingName(Function.Arguments args) {
+        var value = args.next().eval();
+        return value != null && value.isString() ? value.getAsString() : "";
+    }
+
+    @JSExport
+    public void packSettings(String declarations) {
+        settings = new PackSettings(PackManifestReader.SETTING.list().decode(JsonParser.parseString(declarations)));
+    }
+
     @JSExport
     public static String subpacks(String manifest) {
         return JsonCodecs.STRING.map().encode(PackManifestReader.subpacks(PackJson.object(manifest))).toString();
@@ -337,7 +356,7 @@ public final class Viewer {
             var layout = new PackLayout(options.containsKey(selected) ? selected : "");
             var files = new HashMap<String, Source>();
             layout.files(paths).forEach((name, path) -> files.put(name, new Source(index, path)));
-            return new Archive(manifest.graph(), files);
+            return new Archive(manifest.graph(), files, manifest);
         }
     }
 
@@ -356,6 +375,12 @@ public final class Viewer {
             int index = indices.get(id);
             var view = new JsonObject();
             view.addProperty("index", index);
+            var document = packs.get(index).document();
+            try {
+                if (!document.clientSettings().isEmpty()) view.add("settings", document.source().get("settings"));
+            } catch (RuntimeException e) {
+                view.addProperty("settingsError", e.getMessage());
+            }
             var paths = new JsonObject();
             packs.get(index).files().forEach((name, source) -> paths.addProperty(name, source.path()));
             view.add("paths", paths);
