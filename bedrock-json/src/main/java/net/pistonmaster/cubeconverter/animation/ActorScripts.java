@@ -26,7 +26,8 @@ public record ActorScripts(Map<String, String> aliases, List<Root> roots, Bedroc
         var roots = new ArrayList<Root>();
         for (var controller : BedrockActorData.AnimationController.parse(description.getAsJsonArray("animation_controllers")))
             roots.add(new Root(controller.identifier(), "", true));
-        var authored = description.getAsJsonObject("scripts");
+        var scriptsField = description.get("scripts");
+        var authored = scriptsField == null || scriptsField.isJsonNull() ? null : scriptsField.getAsJsonObject();
         var scripts = authored == null ? BedrockActorData.Scripts.EMPTY : BedrockActorData.Scripts.parse(authored);
         for (var animation : scripts.animates())
             roots.add(new Root(animation.name(), animation.expression(), false));

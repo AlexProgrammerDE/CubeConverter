@@ -196,7 +196,7 @@ public abstract sealed class BedrockActorData permits BedrockEntityData, Bedrock
 
         public static final JsonDecoder<Scripts> DECODER = JsonDecoder.object(in -> new Scripts(
                 in.get("initialize", MolangCodecs.INITIALIZE, List.of()),
-                in.get("pre_animation", MolangCodecs.SCRIPT, List.of()), Scale.CODEC.decode(in),
+                in.get("pre_animation", MolangCodecs.INITIALIZE, List.of()), Scale.CODEC.decode(in),
                 in.get("animate", Animate.DECODER, List.of()), in.get("parent_setup", MolangCodecs.SCRIPT, List.of()),
                 in.get("variables", BedrockEntityOptions.ENTRIES, Map.of()), in.get("hide_held_items", BedrockEntityOptions.VALUE, null),
                 in.get("should_update_bones_and_effects_offscreen", BedrockEntityOptions.VALUE, null),

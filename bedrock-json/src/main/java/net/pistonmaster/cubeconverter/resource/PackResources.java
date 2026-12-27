@@ -668,6 +668,7 @@ public final class PackResources {
         scan("attachables/", file -> {
             var document = file.json();
             String id = actorId(document.getAsJsonObject("minecraft:attachable"));
+            ActorDocument.read(document, "minecraft:attachable");
             var data = BedrockAttachableParser.parse(document);
             result.remove(id);
             result.put(id, data);
@@ -686,7 +687,7 @@ public final class PackResources {
             for (var file : files) {
                 if (!file.path.startsWith("entity/")) continue;
                 read(file, () -> {
-                    var actor = file.json().getAsJsonObject("minecraft:client_entity");
+                    var actor = ActorDocument.read(file.json(), "minecraft:client_entity");
                     if (actor == null) return;
                     String id = actorId(actor);
                     EntityLayers.minimumVersion(actor);

@@ -19,6 +19,7 @@ package net.pistonmaster.cubeconverter.resource;
 
 import com.google.gson.JsonObject;
 import net.pistonmaster.cubeconverter.animation.ActorScripts;
+import net.pistonmaster.cubeconverter.data.bedrock.BedrockActorData;
 import net.pistonmaster.cubeconverter.particle.ParticleDefinition;
 import net.pistonmaster.cubeconverter.codec.JsonCodecs;
 import net.pistonmaster.cubeconverter.data.bedrock.controller.ActorRenderContext;
@@ -34,6 +35,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -348,6 +350,221 @@ class PackResourcesTest {
         assertEquals("normal", pack.itemIcon("apple", "unknown").orElseThrow().path(0));
         assertSame(pack.items(), pack.items());
         assertEquals(List.of("layer1/items/base.json"), problems.stream().map(p -> p.pack() + "/" + p.path()).toList());
+    }
+
+    @Test
+    void malformedActorOverridesLeaveTheLowerEntityAndItsScriptsIntact() {
+        var base = PackFiles.of(Map.of("entity/pig.json", bytes("""
+                {"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"pig",
+                 "textures":{"default":"textures/pig"},"scripts":{"initialize":["v.a=1;"]}}}}
+                """)));
+        for (String invalid : List.of(
+                "\"item\":{\"test:hat\":1}", "\"enable_attachables\":1", "\"hide_armor\":\"false\"",
+                "\"held_item_ignores_lighting\":null", "\"held_item_scale\":2", "\"particle_emitters\":{\"p\":1}",
+                "\"spawn_egg\":{\"texture_index\":\"bad\"}", "\"spawn_egg\":{\"base_color\":1}",
+                "\"scripts\":{\"hide_held_items\":1}", "\"scripts\":{\"should_update_effects_offscreen\":[]}",
+                "\"queryable_geometry\":null", "\"animations\":{}",
+                "\"animation_controllers\":[]", "\"render_controllers\":null",
+                "\"particle_effects\":{}", "\"sound_effects\":[]", "\"geometry\":{}", "\"materials\":{}",
+                "\"scripts\":{\"initialize\":[]}", "\"scripts\":{\"pre_animation\":\"v.a=1;\"}",
+                "\"scripts\":{\"animate\":[{}]}", "\"scripts\":{\"animate\":[{\"a\":1,\"b\":1}]}",
+                "\"scripts\":{\"parent_setup\":[\"v.a=2;\"]}", "\"scripts\":{\"variables\":{}}",
+                "\"scripts\":{\"variables\":{\"v.a\":\"public\"}}",
+                "\"scripts\":{\"variables\":{\"variable.a.b\":\"public\"}}",
+                "\"scripts\":{\"variables\":{\"variable.a\":\"private\"}}")) {
+            problems.clear();
+            var top = PackFiles.of(Map.of("entity/override.json", bytes("""
+                    {"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"pig",
+                     "textures":{"default":"textures/broken"},%s}}}
+                    """.formatted(invalid))));
+            var actor = resources(base, top).entities().get("minecraft:pig");
+            assertNotNull(actor, invalid);
+            assertEquals("textures/pig", actor.resources().textures().get("default"), invalid);
+            assertEquals(List.of("v.a=1;"), actor.scripts().initialize());
+            assertEquals(List.of("entity/override.json"), problems.stream().map(PackResources.Problem::path).toList());
+        }
+    }
+
+    @Test
+    void selectsTheScriptSchemaBeforeChoosingTheWinningActorVersion() {
+        String definition = """
+                {"format_version":"%s","minecraft:client_entity":{"description":{"identifier":"pig",
+                 "min_engine_version":"%s","scripts":{"initialize":%s,"pre_animation":%s,
+                 "variables":{"variable._A9":"public","variableXname":"public"}}}}}
+                """;
+        var files = PackFiles.of(Map.of(
+                "entity/legacy.json", bytes(definition.formatted("1.21.130", "1.18.0", "[0]", "[true]")),
+                "entity/current.json", bytes(definition.formatted("1.26.0", "1.19.0", "[0]", "[true]"))));
+        var selected = resources(files).entities().get("minecraft:pig");
+        assertNotNull(selected);
+        assertEquals(List.of("0"), selected.scripts().initialize());
+        assertEquals(List.of("true"), selected.scripts().preAnimation());
+        assertEquals(Map.of("variable._A9", "public", "variableXname", "public"), selected.scripts().variables());
+        assertEquals(List.of("entity/current.json"), problems.stream().map(PackResources.Problem::path).toList());
+        assertTrue(problems.get(0).cause().getMessage().contains(".scripts.initialize[0]"));
+    }
+
+    @Test
+    void rawCatalogsSkipMalformedActorOverrides() {
+        var base = bytes("""
+                {"format_version":"1.10","minecraft:client_entity":{"description":{"identifier":"test:shield",
+                 "geometry":{"default":"geometry.shield"}}}}
+                """);
+        var broken = bytes("""
+                {"format_version":"1.10","minecraft:client_entity":{"description":{"identifier":"test:shield",
+                 "geometry":{"default":"geometry.broken"},"scripts":{"animate":[]}}}}
+                """);
+        var lower = PackFiles.of(Map.of("entity/actor.json", base));
+        var missingId = bytes("{'minecraft:client_entity':{description:{}}}");
+        var invalidVersion = bytes("{'minecraft:client_entity':{description:{identifier:'test:shield',min_engine_version:'bad'}}}");
+        var higher = PackFiles.of(Map.of("entity/actor.json", broken, "entity/missing.json", missingId,
+                "entity/version.json", invalidVersion, "entity/invalid.json", bytes("{")));
+        var catalog = new EntityCatalog(List.of(lower, higher), "1.26.70");
+        var expected = PackJson.object(base).getAsJsonObject("minecraft:client_entity");
+        assertEquals(expected, catalog.resolve("test:shield"));
+        var input = new LibraryInput(List.of(List.of(PackJson.object(base)), List.of(PackJson.object(broken),
+                PackJson.object(missingId), PackJson.object(invalidVersion))),
+                List.of(), Optional.empty());
+        assertEquals(List.of(expected),
+                ResourceLibrary.resolve(input, new int[]{1, 26, 70}).actors().stream()
+                        .map(doc -> doc.getAsJsonObject("minecraft:client_entity")).toList());
+    }
+
+    @Test
+    void acceptsTheTwoComponentFormatVersionUsedByTheVanillaTrident() {
+        var trident = resources(PackFiles.of(Map.of("attachables/trident.json", bytes("""
+                {"format_version":"1.10","minecraft:attachable":{"description":{"identifier":"trident",
+                  "scripts":{"animate":["wield"]}}}}
+                """)))).attachables().get("minecraft:trident");
+        assertEquals("wield", trident.scripts().animates().get(0).name());
+        assertTrue(problems.isEmpty());
+    }
+
+    @Test
+    void inheritedActorScriptsUseTheCaseRulesOfTheFileThatAuthoredThem() {
+        var old = bytes("""
+                {"format_version":"1.18.10","minecraft:client_entity":{"description":{"identifier":"pig",
+                 "scripts":{"initialize":["v.name='HEAD';"],"pre_animation":["v.axis='Y';"],
+                 "parent_setup":"v.other='HAT';"}}}}
+                """);
+        var current = bytes("""
+                {"format_version":"1.18.20","minecraft:client_entity":{"description":{"identifier":"pig",
+                 "scripts":{"pre_animation":["v.axis='X';"]}}}}
+                """);
+        var lower = PackFiles.of(Map.of("entity/pig.json", old));
+        var higher = PackFiles.of(Map.of("entity/pig.json", current));
+        var legacy = resources(lower).entities().get("minecraft:pig").scripts();
+        assertEquals(List.of("v.axis='y';"), legacy.preAnimation());
+        assertEquals(List.of("v.other='HAT';"), legacy.parentSetup());
+        var merged = resources(lower, higher).entities().get("minecraft:pig").scripts();
+        assertEquals(List.of("v.name='head';"), merged.initialize());
+        assertEquals(List.of("v.axis='X';"), merged.preAnimation());
+        assertTrue(problems.isEmpty());
+    }
+
+    @Test
+    void incompleteLegacyRootPairsAndModernControllerListsCannotOverrideActors() {
+        var base = PackFiles.of(Map.of("entity/lower.json", bytes("""
+                {"format_version":"1.8.0","minecraft:client_entity":{"description":{"identifier":"pig",
+                 "textures":{"default":"textures/pig"}}}}
+                """)));
+        record Invalid(String version, String fields) {}
+        String clips = "\"animations\":{\"a\":\"animation.a\"}";
+        String roots = "\"animation_controllers\":[{\"base\":\"controller.animation.base\"}]";
+        for (var invalid : List.of(new Invalid("1.8.0", clips), new Invalid("1.8.0", roots),
+                new Invalid("1.10.0", clips + "," + roots))) {
+            problems.clear();
+            var top = PackFiles.of(Map.of("entity/higher.json", bytes("""
+                    {"format_version":"%s","minecraft:client_entity":{"description":{"identifier":"pig",
+                     "textures":{"default":"wrong"},%s}}}
+                    """.formatted(invalid.version(), invalid.fields()))));
+            assertEquals("textures/pig", resources(base, top).entities().get("minecraft:pig").resources().textures().get("default"));
+            assertEquals(List.of("entity/higher.json"), problems.stream().map(PackResources.Problem::path).toList());
+        }
+    }
+
+    @Test
+    void flattenedSamplePacksUseTheModernRootsOnlyOnce() {
+        var files = PackFiles.of(Map.of("entity/creeper.json", bytes("""
+                {"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"creeper",
+                 "animations":{"head":"controller.animation.head"},"scripts":{"animate":["head"]},
+                 "animation_controllers":[{"old":"controller.animation.head"}]}}}
+                """)));
+        var entity = resources(files).entities().get("minecraft:creeper");
+        assertTrue(entity.animationControllers().isEmpty());
+        assertEquals("head", entity.scripts().animates().get(0).name());
+        assertTrue(problems.isEmpty());
+    }
+
+    @Test
+    void legacyControllerGroupsKeepEveryAliasAndRejectStringReferences() {
+        var files = PackFiles.of(Map.of(
+                "entity/good.json", bytes("""
+                        {"format_version":"1.8.0","minecraft:client_entity":{"description":{"identifier":"pig",
+                         "animations":{"a":"animation.a"},"animation_controllers":[
+                           {"base":"controller.animation.base","idle":"controller.animation.idle"}]}}}
+                        """),
+                "entity/bad.json", bytes("""
+                        {"format_version":"1.8.0","minecraft:client_entity":{"description":{"identifier":"cow",
+                         "animations":{"a":"animation.a"},"animation_controllers":["controller.animation.idle"]}}}
+                        """)));
+        var entities = resources(files).entities();
+        assertNotNull(entities.get("minecraft:pig"));
+        assertEquals(List.of("controller.animation.base", "controller.animation.idle"),
+                entities.get("minecraft:pig").animationControllers().stream()
+                        .map(BedrockActorData.AnimationController::identifier).toList());
+        assertFalse(entities.containsKey("minecraft:cow"));
+        assertEquals(List.of("entity/bad.json"), problems.stream().map(PackResources.Problem::path).toList());
+    }
+
+    @Test
+    void legacyScriptsAllowPreAnimationButRequireModernFormatForInitialization() {
+        var files = PackFiles.of(Map.of(
+                "entity/legacy.json", bytes("""
+                        {"format_version":"1.8.0","minecraft:client_entity":{"description":{"identifier":"pig",
+                         "scripts":{"pre_animation":["v.a=1;"]}}}}
+                        """),
+                "entity/new.json", bytes("""
+                        {"format_version":"1.8.0","minecraft:client_entity":{"description":{"identifier":"cow",
+                         "scripts":{"initialize":["v.a=1;"]}}}}
+                        """)));
+        var entities = resources(files).entities();
+        assertEquals(List.of("v.a=1;"), entities.get("minecraft:pig").scripts().preAnimation());
+        assertFalse(entities.containsKey("minecraft:cow"));
+        assertEquals(List.of("entity/new.json"), problems.stream().map(PackResources.Problem::path).toList());
+    }
+
+    @Test
+    void modernActorsAcceptHeldItemExpressionsAndSeparateOffscreenFlags() {
+        var files = PackFiles.of(Map.of("entity/pig.json", bytes("""
+                {"format_version":"1.26.0","minecraft:client_entity":{"description":{"identifier":"pig",
+                 "held_item_scale":"q.is_sneaking ? 2 : 1","enable_attachables":true,"spawn_egg":null,
+                 "scripts":{"hide_held_items":false,"should_update_bones_and_effects_offscreen":1,
+                   "should_update_effects_offscreen":"v.enabled"}}}}
+                """)));
+        var actor = resources(files).entities().get("minecraft:pig");
+        assertTrue(actor.options().enableAttachables());
+        assertEquals("false", actor.scripts().hideHeldItems());
+        assertEquals("1", actor.scripts().shouldUpdateBonesAndEffectsOffscreen());
+        assertEquals("v.enabled", actor.scripts().shouldUpdateEffectsOffscreen());
+        assertTrue(problems.isEmpty());
+    }
+
+    @Test
+    void modernScriptsKeepMultilineScopesAndIgnoreNullScriptGroups() {
+        var files = PackFiles.of(Map.of(
+                "entity/a.json", bytes("""
+                        {"format_version":"1.26.0","minecraft:client_entity":{"description":{"identifier":"pig",
+                         "scripts":{"pre_animation":["1 ? {","v.a=2;","};"],"parent_setup":"v.a=3;"}}}}
+                        """),
+                "entity/b.json", bytes("""
+                        {"format_version":"1.26.0","minecraft:client_entity":{"description":{"identifier":"cow","scripts":null}}}
+                        """)));
+        var entities = resources(files).entities();
+        assertEquals(List.of("1 ? {", "v.a=2;", "};"), entities.get("minecraft:pig").scripts().preAnimation());
+        assertEquals(List.of("v.a=3;"), entities.get("minecraft:pig").scripts().parentSetup());
+        assertEquals(BedrockActorData.Scripts.EMPTY, entities.get("minecraft:cow").scripts());
+        assertTrue(problems.isEmpty());
     }
 
     @Test
