@@ -8,6 +8,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -309,6 +310,21 @@ class ViewerTest {
         assertEquals(.75f, options.get("heldItemScale").getAsFloat());
         var hidden = host.draw(0, 0, Map.of("is_sneaking", 1f));
         assertTrue(hidden.hideItem());
+    }
+
+    @Test
+    void theHolderRecalculatesItemScaleAfterPreAnimationEvenWhenPaused() {
+        var host = actorViewer();
+        host.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:host",
+                 "held_item_scale":"v.scale","enable_attachables":false,
+                 "scripts":{"pre_animation":["v.scale=q.is_sneaking ? 2 : 0.5;"]}}}}}
+                """);
+        var initial = host.draw(0, 0, Map.of());
+        assertFalse(initial.hideItem());
+        assertEquals(.5f, initial.heldItemScale());
+        assertEquals(2f, host.draw(0, 0, Map.of("is_sneaking", 1f)).heldItemScale());
+        assertEquals(.5f, host.draw(0, 0, Map.of("is_sneaking", 0f)).heldItemScale());
     }
 
     @Test

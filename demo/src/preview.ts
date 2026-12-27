@@ -86,7 +86,7 @@ export async function prepare(
   if (!scenes.some((s) => s.bones.some((b) => b.boxes.length || b.polygons.length)))
     throw Error("No visible geometry in this model.");
   const options: {
-    heldItemScale: number;
+    enableAttachables?: boolean;
     heldItemIgnoresLighting?: boolean;
     hideArmor?: boolean;
     soundEffects: Record<string, string>;

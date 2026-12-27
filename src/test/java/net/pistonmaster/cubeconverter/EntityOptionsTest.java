@@ -23,6 +23,22 @@ class EntityOptionsTest {
     }
 
     @Test
+    void mainHandScaleUsesTheCurrentHolderAndDefaultsInvalidResultsToOne() {
+        var options = BedrockDataParser.parseEntity("""
+                {"format_version":"1.26.0","minecraft:client_entity":{"description":{"identifier":"demo:actor",
+                 "held_item_scale":"v.factor"}}}
+                """).options();
+        assertEquals(1F, options.heldItemScale());
+        assertEquals(2F, options.heldItemScale(expression -> {
+            assertEquals("v.factor", expression);
+            return 2F;
+        }));
+        assertEquals(.5F, options.heldItemScale(expression -> .5F));
+        for (float value : new float[]{0F, -1F, Float.NaN, Float.POSITIVE_INFINITY})
+            assertEquals(1F, options.heldItemScale(expression -> value));
+    }
+
+    @Test
     void scalarInitializationIsOneStatementForActorsAndAttachables() {
         var entity = BedrockDataParser.parseEntity("""
                 {"minecraft:client_entity":{"description":{"identifier":"test:actor",
