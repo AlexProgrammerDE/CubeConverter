@@ -115,6 +115,154 @@ class ViewerTest {
     }
 
     @Test
+    void stateTimeAdvancesThroughTheTransitionAndClearsOutsideTheController() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "animations":{"root":"controller.animation.root","pose":"animation.pose"},
+                  "scripts":{"animate":["root"]}}}},
+                 "versions":{"controller.animation.root":"1.21.0"},
+                 "controllers":{"controller.animation.root":{"states":{
+                   "default":{"transitions":[{"next":"q.state_time>=0.5"}],"on_exit":["v.left=q.state_time;"]},
+                   "next":{"on_entry":["v.enter=q.state_time; v.start=q.anim_time;"],"animations":["pose"]}}}},
+                 "clips":{"animation.pose":{"loop":true,"bones":{"arm":{"position":[0,"q.state_time","v.frame=q.anim_time; return 0;"]}}}}}
+                """);
+        assertEquals(0, height(viewer, 0, Map.of()));
+        assertEquals(0, height(viewer, .25F, Map.of()));
+        assertEquals(.5F, height(viewer, .5F, Map.of()));
+        assertEquals(.5F, viewer.number("v.left"));
+        assertEquals(.5F, viewer.number("v.enter"));
+        assertEquals(0, viewer.number("v.start"));
+        assertEquals(.25F, viewer.number("v.frame"));
+        assertEquals(.25F, height(viewer, .75F, Map.of()));
+        assertEquals(0, viewer.number("q.state_time"));
+        assertEquals(0, viewer.number("q.all_animations_finished"));
+    }
+
+    @Test
+    void aNestedControllerReportsCompletionAndClearsItsQueriesBeforeTheNextClip() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "animations":{"root":"controller.animation.root","child":"controller.animation.child",
+                    "once":"animation.once","pose":"animation.pose"},"scripts":{"animate":["root"]}}}},
+                 "versions":{"controller.animation.root":"1.10.0","controller.animation.child":"1.10.0"},
+                 "controllers":{
+                   "controller.animation.root":{"states":{"default":{"animations":["child","pose"],
+                     "transitions":[{"next":"q.any_animation_finished"}]},"next":{"on_entry":["v.height=5;"],"animations":["pose"]}}},
+                   "controller.animation.child":{"states":{"default":{"animations":["once"]}}}},
+                 "clips":{"animation.once":{"animation_length":0.25},
+                          "animation.pose":{"loop":true,"bones":{"arm":{"position":[0,"(v.height??0)+q.state_time",0]}}}}}
+                """);
+        assertEquals(0, height(viewer, 0, Map.of()));
+        assertEquals(0, height(viewer, .25F, Map.of()));
+        assertEquals(5.5F, height(viewer, .5F, Map.of()));
+        assertEquals(0, height(viewer, 0, Map.of()));
+    }
+
+    @Test
+    void aControllerWithoutVersionMetadataUsesImmediateEntryAndSkipsNegativeWeights() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "animations":{"root":"controller.animation.root","pose":"animation.pose"},
+                  "scripts":{"animate":["root"]}}}},
+                 "controllers":{"controller.animation.root":{"states":{
+                   "default":{"transitions":[{"next":"1"}]},"next":{"animations":["pose",{"pose":"-1"}]}}}},
+                 "clips":{"animation.pose":{"loop":true,"bones":{"arm":{"position":[0,3,0]}}}}}
+                """);
+        assertEquals(3, height(viewer, 0, Map.of()));
+    }
+
+    @Test
+    void reenteringAParentRestartsTheSelectedChildStateWithoutRepeatingEntry() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "animations":{"root":"controller.animation.root","child":"controller.animation.child",
+                    "pose":"animation.pose"},"scripts":{"animate":["root"]}}}},
+                 "versions":{"controller.animation.root":"1.10.0","controller.animation.child":"1.10.0"},
+                 "controllers":{
+                   "controller.animation.root":{"states":{"default":{"animations":["child"],
+                     "transitions":[{"hidden":"q.is_sneaking"}]},"hidden":{"transitions":[{"default":"!q.is_sneaking"}]}}},
+                   "controller.animation.child":{"states":{"default":{"transitions":[{"playing":"q.is_attacking"}]},
+                     "playing":{"on_entry":["v.n=(v.n??0)+1;"],"animations":["pose"]}}}},
+                 "clips":{"animation.pose":{"loop":true,"bones":{"arm":{"position":[0,"v.n",0]}}}}}
+                """);
+        assertEquals(1, height(viewer, 0, Map.of("is_attacking", 1f)));
+        assertEquals(0, height(viewer, .5F, Map.of("is_sneaking", 1f)));
+        assertEquals(1, height(viewer, 1, Map.of("is_sneaking", 0f, "is_attacking", 0f)));
+    }
+
+    @Test
+    void unresolvedAliasesAndMissingClipsDoNotKeepAStateActive() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "animations":{"root":"controller.animation.root","lost":"animation.missing"},"scripts":{"animate":["root"]}}}},
+                 "versions":{"controller.animation.root":"1.21.0"},
+                 "controllers":{"controller.animation.root":{"states":{
+                   "default":{"animations":[{"unknown":"v.a=1;return 1;"},{"lost":"v.b=1;return 1;"}],"transitions":[{"next":"q.all_animations_finished"}]},
+                   "next":{"on_entry":["v.done=1;"]}}}}}
+                """);
+        viewer.draw(0, 0, Map.of());
+        assertEquals(0, viewer.number("(v.a??0)+(v.b??0)"));
+        viewer.draw(.25F, 0, Map.of());
+        assertEquals(1, viewer.number("v.done"));
+    }
+
+    @Test
+    void weightsAndTransitionsReadTheLastSampledClipClock() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "animations":{"root":"controller.animation.root","a":"animation.a","b":"animation.b"},
+                  "scripts":{"pre_animation":["v.prior=q.anim_time;"],"animate":["root"]}}}},
+                 "versions":{"controller.animation.root":"1.21.0"},
+                 "controllers":{"controller.animation.root":{"states":{
+                   "default":{"animations":[{"a":"v.a=q.anim_time;return 1;"},{"b":"v.b=q.anim_time;return 1;"}],
+                     "transitions":[{"next":"q.anim_time==0.75 && q.state_time>=1"}],
+                     "on_exit":["v.left=q.anim_time;"]},
+                   "next":{"on_entry":["v.enter=q.anim_time;"],"animations":["b","a"]}}}},
+                 "clips":{"animation.a":{"animation_length":2,"anim_time_update":"0.25"},
+                          "animation.b":{"animation_length":2,"anim_time_update":"0.75"}}}
+                """);
+        viewer.draw(0, 0, Map.of());
+        assertEquals(0, viewer.number("v.a"));
+        assertEquals(.25F, viewer.number("v.b"));
+        viewer.draw(.5F, 0, Map.of());
+        assertEquals(.75F, viewer.number("v.a"));
+        assertEquals(.25F, viewer.number("v.b"));
+        viewer.draw(1, 0, Map.of());
+        assertEquals(.75F, viewer.number("v.left"));
+        assertEquals(.75F, viewer.number("v.enter"));
+        assertEquals(.25F, viewer.number("q.anim_time"));
+        viewer.draw(1.25F, 0, Map.of());
+        assertEquals(.25F, viewer.number("v.prior"));
+        viewer.draw(0, 0, Map.of());
+        assertEquals(0, viewer.number("v.prior"));
+    }
+
+    @Test
+    void aConstantBlendKeepsBothClipsActivePastTheLastKey() {
+        var viewer = actorViewer();
+        viewer.actor("""
+                {"actor":{"minecraft:client_entity":{"description":{"identifier":"demo:test",
+                  "animations":{"root":"controller.animation.root","a":"animation.a","b":"animation.b"},
+                  "scripts":{"animate":["root"]}}}},
+                 "versions":{"controller.animation.root":"1.21.0"},
+                 "controllers":{"controller.animation.root":{"states":{
+                   "default":{"animations":["a"],"blend_transition":{"0":0.5},"transitions":[{"next":1}]},
+                   "next":{"animations":["b"]}}}},
+                 "clips":{"animation.a":{"loop":true,"bones":{"arm":{"position":[0,"q.anim_time",0]}}},
+                          "animation.b":{"loop":true,"bones":{"arm":{"position":[0,3,0]}}}}}
+                """);
+        assertEquals(0, height(viewer, 0, Map.of()));
+        assertEquals(2, height(viewer, 1, Map.of()));
+        assertEquals(2.5F, height(viewer, 2, Map.of()));
+    }
+
+    @Test
     void nestedControllersBlendChildPosesAndResetScriptsOnRewind() {
         var viewer = actorViewer();
         viewer.actor("""
@@ -133,10 +281,10 @@ class ViewerTest {
                           "animation.hit":{"loop":true,"bones":{"arm":{"position":[0,"8 + q.anim_time",0]}}}}}
                 """);
         var idle = Map.of("is_swimming", 1f, "is_attacking", 0f);
-        assertEquals(1.5f, height(viewer, 0, idle));
-        assertEquals(2.75f, height(viewer, .5f, Map.of("is_attacking", 1f)));
-        assertEquals(4.25f, height(viewer, 1, idle));
-        assertEquals(1.5f, height(viewer, 0, idle));
+        assertEquals(.75f, height(viewer, 0, idle));
+        assertEquals(2.875f, height(viewer, .5f, Map.of("is_attacking", 1f)));
+        assertEquals(2.25f, height(viewer, 1, idle));
+        assertEquals(.75f, height(viewer, 0, idle));
     }
 
     @Test

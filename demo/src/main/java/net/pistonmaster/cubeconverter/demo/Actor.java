@@ -7,6 +7,7 @@ import net.pistonmaster.cubeconverter.animation.AnimationController;
 import net.pistonmaster.cubeconverter.animation.AnimationEvents;
 import net.pistonmaster.cubeconverter.animation.AnimationGraph;
 import net.pistonmaster.cubeconverter.animation.ControllerPlayback;
+import net.pistonmaster.cubeconverter.animation.Expression;
 import net.pistonmaster.cubeconverter.animation.Molang;
 import net.pistonmaster.cubeconverter.codec.JsonCodecs;
 import net.pistonmaster.cubeconverter.codec.JsonDecoder;
@@ -44,14 +45,15 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
     private final Viewer viewer;
     private final Resources resources;
     private final BedrockActorData.Scripts scripts;
-    private final List<Root> roots = new ArrayList<>();
+    private final List<Child> roots = new ArrayList<>();
     private final Molang.Numbers<RuntimeException> engine;
     private final Set<String> missing = new LinkedHashSet<>();
     private final List<String> states = new ArrayList<>();
     private boolean started;
     private int budget;
-
-    private record Root(Child child, String weight) {}
+    private Layer queryState;
+    private float frameDelta;
+    private float animationTime;
 
     static Actor read(Viewer viewer, JsonObject resources) {
         JsonObject doc = resources.getAsJsonObject("actor");
@@ -72,8 +74,10 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
     }
 
     private void add(String reference, boolean direct, String weight) {
-        if (resolve(reference, direct)) roots.add(new Root(new Child(name(reference, direct)), weight));
-        else missing.add(reference);
+        if (resolve(reference, direct)) {
+            roots.add(new Child(name(reference, direct),
+                    weight.isEmpty() ? new Expression.Constant(1) : new Expression.Script(weight)));
+        } else missing.add(reference);
     }
 
     @Override protected boolean isController(String name) {
@@ -111,31 +115,43 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
 
     void reset() {
         started = false;
-        for (var root : roots) root.child.reset();
+        animationTime = 0;
+        roots.forEach(Child::reset);
     }
 
     void advance(float delta, Viewer.Pose pose) {
+        frameDelta = delta;
         budget = 2048;
         states.clear();
-        if (!started) viewer.runScript(scripts.initialize());
+        viewer.query("anim_time", animationTime);
+        if (!started) {
+            bind(null);
+            viewer.runScript(scripts.initialize());
+        }
         started = true;
         viewer.setupEquipment();
         viewer.runScript(scripts.preAnimation());
-        for (var root : roots) {
-            float weight = root.weight.isEmpty() ? 1 : engine.evaluate(root.weight);
-            root.child.play(delta, weight, pose);
-        }
+        for (var root : roots) root.play(1, pose);
         var scale = scripts.scale();
         pose.scale(engine.evaluate(scale.scale()), engine.evaluate(scale.scaleX()),
                 engine.evaluate(scale.scaleY()), engine.evaluate(scale.scaleZ()));
     }
 
+    private void bind(Layer layer) {
+        queryState = layer;
+        viewer.query("state_time", layer == null ? 0 : layer.time());
+        viewer.query("any_animation_finished", layer != null && layer.children.stream().anyMatch(c -> c.finished) ? 1 : 0);
+        viewer.query("all_animations_finished", layer != null && layer.complete() ? 1 : 0);
+    }
+
     private final class Child {
+        final Expression expression;
         final ClipPlayer clip;
         final Player player;
         boolean finished;
 
-        Child(String id) {
+        Child(String id, Expression expression) {
+            this.expression = expression;
             var animation = resolvedClip(id);
             clip = animation == null ? null : new ClipPlayer(viewer, animation);
             player = resolvedController(id) == null ? null : new Player(id);
@@ -147,17 +163,29 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
             if (player != null) player.reset();
         }
 
-        void play(float delta, float weight, Viewer.Pose pose) {
+        void restart() {
+            finished = false;
+            if (clip != null) clip.reset();
+            if (player != null) player.restart();
+        }
+
+        void play(float inherited, Viewer.Pose pose) {
             if (--budget < 0) throw new IllegalArgumentException("Too many active animation references");
-            if (weight == 0) return;
+            float weight = inherited * engine.value(expression);
+            if (weight < Math.ulp(1F)) return;
             if (player != null) {
-                // State crossfades produce a complete pose. Apply the inherited weight once to the result.
+                // The settled state inherits its weight. Crossfades supply their own state weights.
                 var before = weight == 1 ? null : pose.copy();
-                player.advance(player.definition.initial(), player.deferred, delta, 1, true, pose);
+                try {
+                    player.advance(player.definition.initial(), player.deferred, frameDelta, weight, true, pose);
+                    finished = player.current().complete();
+                } finally {
+                    bind(null);
+                }
                 if (before != null) pose.weight(before, weight);
                 states.add(player.id.substring(player.id.lastIndexOf('.') + 1) + " / " + player.current().name);
             } else if (clip != null) {
-                clip.play(delta, weight, pose);
+                animationTime = clip.play(frameDelta, weight, pose);
                 finished = clip.finished;
             }
         }
@@ -171,7 +199,8 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
         Player(String id) {
             this.id = id;
             definition = resolvedController(id);
-            deferred = resources.deferred.get(id).get();
+            var version = resources.deferred.get(id);
+            deferred = version != null && version.get();
         }
 
         @Override protected Layer createState(String name) { return new Layer(name, definition.states().get(name)); }
@@ -180,9 +209,7 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
             out.blend(before, after, progress);
         }
         @Override protected void bindQueries(Layer layer) {
-            viewer.query("anim_time", layer.time());
-            viewer.query("any_animation_finished", layer.children.stream().anyMatch(c -> c.finished) ? 1 : 0);
-            viewer.query("all_animations_finished", layer.children.stream().allMatch(c -> c.finished) ? 1 : 0);
+            bind(layer);
         }
     }
 
@@ -190,7 +217,6 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
         final String name;
         final AnimationController.State state;
         final List<Child> children = new ArrayList<>();
-        private float previous;
 
         final AnimationEvents events;
 
@@ -198,16 +224,21 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
             events = state.events();
             this.name = name;
             this.state = state;
-            for (var ref : state.animations()) children.add(new Child(Actor.this.name(ref.name(), false)));
+            for (var ref : state.animations()) {
+                var child = new Child(Actor.this.name(ref.name(), false), ref.weight());
+                if (child.clip != null || child.player != null) children.add(child);
+            }
         }
 
+        boolean complete() { return children.stream().allMatch(c -> c.finished); }
+
         @Override protected void restartChildren() {
-            previous = 0;
-            children.forEach(Child::reset);
+            children.forEach(Child::restart);
         }
 
         @Override protected String transition() {
-            viewer.query("anim_time", time());
+            // The outgoing state remains bound through both exit and entry scripts.
+            viewer.query("state_time", time());
             for (var edge : state.transitions()) if (engine.value(edge.condition()) != 0) return edge.target();
             return null;
         }
@@ -220,12 +251,11 @@ final class Actor extends AnimationGraph<AnimationController, AnimationClip, Run
         @Override protected boolean shortestPath() { return state.shortestPath(); }
 
         @Override protected void sample(float weight, Viewer.Pose pose) {
-            viewer.query("anim_time", time());
-            var references = new ArrayList<ControllerPlayback.Weighted>();
-            ControllerPlayback.sample(state, weight, engine, viewer::variable, references);
-            for (int i = 0; i < references.size(); i++)
-                children.get(i).play(time() - previous, references.get(i).weight(), pose);
-            previous = time();
+            if (weight < Math.ulp(1F)) return;
+            viewer.query("state_time", queryState == null ? 0 : queryState.time());
+            ControllerPlayback.applyVariables(state, engine, viewer::variable);
+            // A weight can read the clock or variable writes of the preceding clip.
+            for (var child : children) child.play(weight, pose);
         }
     }
 }

@@ -94,7 +94,8 @@ public abstract class ActorPlayback<S extends ActorPlayback.State<P>, P> {
         if (next != null) {
             current = next;
             current.restart();
-            outgoing = (first && forced) || previous.blendDuration() <= 0 ? null : previous;
+            boolean blend = previous.blendDuration() > 0 || previous.outgoingWeight(0) > 0;
+            outgoing = blend && !(first && forced) ? previous : null;
             elapsed = 0;
         } else if (defer) {
             current.restart();
@@ -115,7 +116,8 @@ public abstract class ActorPlayback<S extends ActorPlayback.State<P>, P> {
         outgoing.advanceTime(delta);
         elapsed += delta;
         float remaining = outgoing.outgoingWeight(elapsed);
-        if (elapsed >= outgoing.blendDuration()) {
+        // A curve can reach zero early or hold a nonzero weight past its final key.
+        if (remaining == 0) {
             S previous = outgoing;
             outgoing = null;
             current.sample(weight, pose);
