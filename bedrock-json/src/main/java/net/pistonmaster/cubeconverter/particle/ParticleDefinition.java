@@ -47,7 +47,7 @@ public record ParticleDefinition(String formatVersion, JsonObject description, J
     }
 
     public ParticleComponents parsedComponents() {
-        return new ParticleComponents(components);
+        return new ParticleComponents(components, formatVersion);
     }
 
     public String identifier() {
