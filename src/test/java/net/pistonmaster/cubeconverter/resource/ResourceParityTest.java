@@ -60,7 +60,7 @@ class ResourceParityTest {
     @Test void materialImagesStayWithTheirDefiningPack() {
         var errors = new ArrayList<PackResources.Problem>();
         var lower = layer(Map.of("textures/a.texture_set.json", bytes("""
-                {"minecraft:texture_set":{"color":"a","metalness_emissive_roughness":"#ff0080"}}
+                {"format_version":"1.16.100","minecraft:texture_set":{"color":"a","metalness_emissive_roughness":"#ff0080"}}
                 """), "textures/a.png", new byte[]{1}));
         var upper = layer(Map.of("textures/a.tga", new byte[]{2}));
         var resources = new PackResources(List.of(lower, upper), "1.26.70", errors::add);
@@ -68,13 +68,15 @@ class ResourceParityTest {
         assertArrayEquals(new byte[]{1}, set.texture((TextureSet.Image) set.definition().color()).bytes());
         assertEquals(new TextureSet.Uniform(List.of(255, 0, 128)), set.definition().metalnessEmissiveRoughness());
         assertTrue(errors.isEmpty());
-        var incomplete = layer(Map.of("textures/a.texture_set.json", bytes("{\"minecraft:texture_set\":{\"color\":\"a\"}}")));
+        var incomplete = layer(Map.of("textures/a.texture_set.json", bytes("""
+                {"format_version":"1.16.100","minecraft:texture_set":{"color":"a"}}
+                """)));
         resources = new PackResources(List.of(lower, incomplete), "1.26.70", errors::add);
         assertNotNull(resources.textureSets().get("textures/a"));
         assertNull(resources.textureSet("textures/a"));
         assertEquals(1, errors.size());
         assertThrows(CodecException.class, () -> TextureSet.read(PackJson.object("""
-                {"minecraft:texture_set":{"color":"a","normal":"n","heightmap":"h"}}
+                {"format_version":"1.16.100","minecraft:texture_set":{"color":"a","normal":"n","heightmap":"h"}}
                 """)));
     }
 
@@ -184,5 +186,76 @@ class ResourceParityTest {
         rule.addProperty("condition", "same_block_permutation");
         rule.getAsJsonObject("geometry_part").addProperty("cube", -1);
         assertThrows(CodecException.class, () -> BlockCulling.read(doc));
+    }
+
+    @Test void textureSetsRejectCompetingMaterialLayers() {
+        assertThrows(CodecException.class, () -> TextureSet.read(PackJson.object("""
+                {"format_version":"1.21.30","minecraft:texture_set":{"color":"a",
+                 "metalness_emissive_roughness":"mer","metalness_emissive_roughness_subsurface":"mers"}}
+                """)));
+    }
+
+    @Test void textureImageNamesResolveRelativeToTheDefinitionEvenWithATexturesPrefix() {
+        var pack = layer(Map.of("textures/entity/cyan.png", new byte[]{1},
+                "textures/entity/textures/entity/cyan.png", new byte[]{2}));
+        var image = new TextureSet.Image("textures/entity/cyan");
+        var set = new TextureSet.Resolved(new TextureSet(image, null, null, null, null), pack,
+                "textures/entity/test.texture_set.json");
+        assertArrayEquals(new byte[]{2}, set.texture(image).bytes());
+        assertArrayEquals(new byte[]{2}, set.texture(new TextureSet.Image("//textures\\entity///cyan/")).bytes());
+        assertArrayEquals(new byte[]{1}, set.texture(new TextureSet.Image("/cyan.png")).bytes());
+        assertThrows(IllegalArgumentException.class, () -> set.texture(new TextureSet.Image("cyan//")));
+        assertThrows(IllegalArgumentException.class, () -> set.texture(new TextureSet.Image("./cyan")));
+        assertThrows(IllegalArgumentException.class, () -> set.texture(new TextureSet.Image("../entity/cyan")));
+    }
+
+    @Test void materialFilesRequireARegisteredFormatAndItsSupportedLayers() {
+        for (String document : List.of(
+                "{\"minecraft:texture_set\":{\"color\":\"a\"}}",
+                """
+                {"format_version":"1.21.30","extra":{},"minecraft:texture_set":{"color":"a"}}
+                """,
+                """
+                {"format_version":"1.21.31","minecraft:texture_set":{"color":"a"}}
+                """,
+                """
+                {"format_version":"1.16.100","minecraft:texture_set":{
+                  "color":"a","metalness_emissive_roughness_subsurface":"mers"}}
+                """,
+                """
+                {"format_version":"1.21.30","minecraft:texture_set":{"color":"a","extra":"unknown"}}
+                """,
+                """
+                {"format_version":"1.21.30","minecraft:texture_set":{"color":"a","heightmap":3}}
+                """)) {
+            assertThrows(CodecException.class, () -> TextureSet.read(PackJson.object(document)), document);
+        }
+    }
+
+    @Test void materialChannelsClampNumbersAndKeepSingleChannelImageNames() {
+        var set = TextureSet.read(PackJson.object("""
+                {"format_version":"1.21.30","minecraft:texture_set":{
+                  "color":[-1,300,255,255],"heightmap":"height","metalness_emissive_roughness_subsurface":"surface"}}
+                """));
+        assertEquals(new TextureSet.Uniform(List.of(0, 255, 255, 255)), set.color());
+        assertEquals(new TextureSet.Image("height"), set.heightmap());
+        assertEquals(new TextureSet.Image("surface"), set.metalnessEmissiveRoughnessSubsurface());
+    }
+
+    @Test void fourChannelMaterialHexMovesTheLeadingChannelToTheEnd() {
+        var set = TextureSet.read(PackJson.object("""
+                {"format_version":"1.21.30","minecraft:texture_set":{
+                  "color":[0,1,2,3],"metalness_emissive_roughness_subsurface":"#04010203"}}
+                """));
+        assertEquals(new TextureSet.Uniform(List.of(1, 2, 3, 4)), set.metalnessEmissiveRoughnessSubsurface());
+    }
+
+    @Test void materialChannelsDistinguishIntegerAndFloatingPointTokens() {
+        var set = TextureSet.read(PackJson.object("""
+                {"format_version":"1.21.30","minecraft:texture_set":{
+                  "color":[20,20.0,0.5,-0.5],"metalness_emissive_roughness":[true,false,128]}}
+                """));
+        assertEquals(new TextureSet.Uniform(List.of(20, 255, 255, 255)), set.color());
+        assertEquals(new TextureSet.Uniform(List.of(1, 0, 128)), set.metalnessEmissiveRoughness());
     }
 }

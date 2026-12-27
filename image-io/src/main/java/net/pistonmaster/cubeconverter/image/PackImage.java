@@ -17,7 +17,6 @@
  */
 package net.pistonmaster.cubeconverter.image;
 
-import net.pistonmaster.cubeconverter.resource.PackFiles;
 import net.pistonmaster.cubeconverter.resource.TextureSet;
 import net.pistonmaster.cubeconverter.resource.TgaTexture;
 
@@ -56,7 +55,7 @@ public final class PackImage {
     /** Classic rendering only needs color, even when a PBR channel is missing or corrupt. */
     public static BufferedImage materialColor(TextureSet.Resolved set, long maxPixels) throws IOException {
         if (set.definition().color() instanceof TextureSet.Image image)
-            return materialImage(set.layer().files(), set.imagePath(image), 3, maxPixels);
+            return materialImage(set, image, 3, maxPixels);
         var rgba = ((TextureSet.Uniform) set.definition().color()).channels();
         var color = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         color.setRGB(0, 0, rgba.get(3) << 24 | rgba.get(0) << 16 | rgba.get(1) << 8 | rgba.get(2));
@@ -67,48 +66,54 @@ public final class PackImage {
     public static Map<TextureSet.Image, BufferedImage> materialImages(TextureSet.Resolved set, long maxPixels) throws IOException {
         var images = new LinkedHashMap<TextureSet.Image, BufferedImage>();
         var definition = set.definition();
-        for (var channel : new TextureSet.Channel[]{definition.color(), definition.normal(), definition.heightmap(),
-                definition.metalnessEmissiveRoughness(), definition.metalnessEmissiveRoughnessSubsurface()}) {
-            if (!(channel instanceof TextureSet.Image image)) continue;
-            int min = channel == definition.heightmap() ? 1 : channel == definition.metalnessEmissiveRoughnessSubsurface() ? 4 : 3;
-            images.put(image, materialImage(set.layer().files(), set.imagePath(image), min, maxPixels));
-        }
+        loadLayer(images, set, definition.color(), 3, maxPixels);
+        loadLayer(images, set, definition.normal(), 3, maxPixels);
+        loadLayer(images, set, definition.heightmap(), 1, maxPixels);
+        loadLayer(images, set, definition.metalnessEmissiveRoughness(), 3, maxPixels);
+        loadLayer(images, set, definition.metalnessEmissiveRoughnessSubsurface(), 4, maxPixels);
         return Map.copyOf(images);
     }
 
-    private static BufferedImage materialImage(PackFiles<byte[]> files, String name, int minChannels, long maxPixels) throws IOException {
-        String path = files.resolveTexture(name);
-        if (path == null) throw new IOException("Missing texture " + name);
+    private static void loadLayer(Map<TextureSet.Image, BufferedImage> images, TextureSet.Resolved set,
+                                  TextureSet.Channel channel, int minChannels, long maxPixels) throws IOException {
+        if (channel instanceof TextureSet.Image image)
+            images.put(image, materialImage(set, image, minChannels, maxPixels));
+    }
+
+    private static BufferedImage materialImage(TextureSet.Resolved set, TextureSet.Image image,
+                                               int minChannels, long maxPixels) throws IOException {
         try {
-            return decodeLayer(path, files.get(path), minChannels, maxPixels);
+            var texture = set.texture(image);
+            if (texture == null) throw new IOException("Missing texture " + set.imagePath(image));
+            return decodeLayer(texture.path(), texture.bytes(), minChannels, maxPixels);
         } catch (IllegalArgumentException invalid) {
-            throw new IOException("Invalid material image " + path, invalid);
+            throw new IOException("Invalid material image " + image.name(), invalid);
         }
     }
 
     private static BufferedImage decodeLayer(String path, byte[] data, int minChannels, long maxPixels) throws IOException {
         String format = format(path, data);
         if (format == null) throw new IOException("Unknown image format for " + path);
-        BufferedImage decoded = new PackImage(data, format, maxPixels).image();
-        int channels = decoded.getColorModel().getNumComponents();
-        // The TGA decoder expands both grayscale and color inputs to ARGB.
-        if (format.equals("tga") && (data[2] == 3 || data[2] == 11)) channels = (data[16] & 255) / 8;
+        var decoded = new PackImage(data, format, maxPixels).decode();
+        int channels = decoded.channels();
         if (minChannels == 1 ? channels != 1 : channels < minChannels || channels > 4)
             throw new IOException("Invalid channel count for " + path);
-        return decoded;
+        return decoded.image();
     }
 
     public synchronized BufferedImage image() throws IOException {
-        if (image == null) image = decode();
+        if (image == null) image = decode().image();
         return image;
     }
 
-    private BufferedImage decode() throws IOException {
+    private record Decoded(BufferedImage image, int channels) {}
+
+    private Decoded decode() throws IOException {
         if ("tga".equals(format)) {
             var texture = TgaTexture.read(bytes, maxPixels);
             var result = new BufferedImage(texture.width(), texture.height(), BufferedImage.TYPE_INT_ARGB);
             result.setRGB(0, 0, texture.width(), texture.height(), texture.argb(), 0, texture.width());
-            return result;
+            return new Decoded(result, texture.channels());
         }
         try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
             var readers = ImageIO.getImageReaders(input);
@@ -120,7 +125,8 @@ public final class PackImage {
                 int height = reader.getHeight(0);
                 if (width <= 0 || height <= 0 || (long) width * height > maxPixels)
                     throw new IllegalArgumentException("Image dimensions " + width + "x" + height + " exceed the decoding limit");
-                return reader.read(0);
+                var result = reader.read(0);
+                return new Decoded(result, result.getColorModel().getNumComponents());
             } finally {
                 reader.dispose();
             }

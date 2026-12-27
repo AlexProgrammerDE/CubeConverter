@@ -27,16 +27,21 @@ public final class TgaTexture {
 
     private final int width;
     private final int height;
+    private final int channels;
     private final int[] argb;
 
-    private TgaTexture(int width, int height, int[] argb) {
+    private TgaTexture(int width, int height, int channels, int[] argb) {
         this.width = width;
         this.height = height;
+        this.channels = channels;
         this.argb = argb;
     }
 
     public int width() { return width; }
     public int height() { return height; }
+
+    /** Source channels per pixel, before conversion to ARGB. Indexed images use the palette depth. */
+    public int channels() { return channels; }
 
     /** Caller-owned pixels, top row first, with eight bits per channel. */
     public int[] argb() { return argb; }
@@ -104,7 +109,9 @@ public final class TgaTexture {
                 pixels[y * width + x] = color;
             }
         }
-        return new TgaTexture(width, height, pixels);
+        final int depth = indexed ? unsigned(data[7]) : bitsPerPixel;
+        final int channels = grey || depth == 8 ? depth / 8 : depth == 32 ? 4 : 3;
+        return new TgaTexture(width, height, channels, pixels);
     }
 
     private static boolean supportedDepth(final int bits, final boolean grey) {
