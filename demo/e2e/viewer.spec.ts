@@ -1521,3 +1521,110 @@ test("the viewer resolves atlas aliases and skips zero-weight sound samples", ()
   );
   expect(sounds).toEqual({ bell: ["ding", 0.5, 1.25] });
 });
+
+test("entity materials apply the Bedrock alpha cutoff to the selected texture", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?example=pip");
+  const json = (value: unknown) => strToU8(JSON.stringify(value));
+  const pixel = (alpha: number) =>
+    new Uint8Array([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 40, 0, 0, 255, alpha]);
+  const cases: [string, string, boolean, string?][] = [
+    ["low", "entity_alphatest", false], // Hidden by part_visibility for the reference image.
+    ["high", "entity_alphatest", true],
+    ["low", "entity_alphatest", false],
+    ["faint", "entity", true],
+    ["low", "custom_cutout", false],
+    ["faint", "entity_alphatest_change_color", true],
+    ["zero", "entity_nocull", true],
+    ["faint", "custom_tint", true],
+    ["zero", "custom_tint", false],
+    ["low", "armor_stand", false],
+    ["zero", "custom_solid", true],
+    ["low", "entity_alphablend", true],
+    ["low", "custom_blend", true, "entity_alphablend"],
+    ["low", "custom_restored", false],
+    ["low", "entity_custom", true, "entity_alphablend"],
+    ["faint", "breeze_wind", true],
+    ["faint", "custom_additive", true],
+    ["faint", "charged_creeper", true, "custom_additive"],
+    ["faint", "wither_boss_armor", true, "custom_additive"],
+    ["low", "custom_charge", true],
+    ["low", "breeze_wind_charge", true, "custom_charge"],
+  ];
+  const files = zipSync({
+    "textures/low.tga": pixel(127),
+    "textures/high.tga": pixel(128),
+    "textures/faint.tga": pixel(1),
+    "textures/zero.tga": pixel(0),
+    "model.json": json({
+      format_version: "1.12.0",
+      "minecraft:geometry": [{
+        description: { identifier: "geometry.mask", texture_width: 1, texture_height: 1 },
+        bones: [{ name: "body", cubes: [{ origin: [-2, 0, -2], size: [4, 4, 4], uv: [0, 0] }] }],
+      }],
+    }),
+    "actor.json": json({
+      "minecraft:client_entity": {
+        description: {
+          identifier: "test:mask",
+          geometry: { default: "geometry.mask" },
+          textures: Object.fromEntries(cases.map(([key]) => [key, "textures/" + key])),
+          materials: Object.fromEntries(cases.map(([, id]) => [id, id])),
+          render_controllers: ["controller.render.mask"],
+        },
+      },
+    }),
+    "test.material": json({
+      materials: {
+        custom_cutout: { defines: ["ALPHA_TEST"] },
+        "custom_tint:custom_cutout": { "+defines": ["MULTI_COLOR_TINT"] },
+        "custom_solid:custom_cutout": { "-defines": ["ALPHA_TEST"] },
+        "custom_blend:custom_cutout": { "+states": ["Blending"] },
+        "custom_restored:custom_blend": { "-states": ["Blending"] },
+        "custom_additive:custom_blend": { blendSrc: "One", blendDst: "One" },
+        "custom_charge:custom_blend": { blendSrc: "SourceAlpha", blendDst: "One" },
+      },
+    }),
+    "render.json": json({
+      render_controllers: {
+        "controller.render.mask": {
+          geometry: "Geometry.default",
+          arrays: {
+            textures: {
+              "Array.images": cases.map(([t]) => "Texture." + t),
+            },
+            materials: {
+              "Array.look": cases.map(([, m]) => "Material." + m),
+            },
+          },
+          part_visibility: [{ body: "q.target_y_rotation != 0" }],
+          textures: ["Array.images[q.target_y_rotation]"],
+          materials: [{ "*": "Array.look[q.target_y_rotation]" }],
+        },
+      },
+    }),
+  });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "mask.zip", mimeType: "application/zip", buffer: Buffer.from(files),
+  });
+  const canvas = page.locator("canvas");
+  const layers = page.getByLabel("Rendered layers");
+  await expect(layers).toContainText("textures/low");
+  await page.getByRole("button", { name: "Actor inputs" }).click();
+  // Use the wider yaw range to select more than 16 material and texture pairs.
+  const selector = page.getByRole("slider", { name: "Look yaw" });
+  await expect(canvas).toHaveAttribute("aria-busy", "false");
+  const empty = await canvas.screenshot();
+  const frames = new Map<string, Buffer>();
+  for (const [texture, material, visible, reference] of cases.slice(1)) {
+    await selector.press("ArrowRight");
+    await expect(layers).toContainText("textures/" + texture);
+    await expect(layers).toContainText(material);
+    // An opaque material draws a black placeholder before its texture is ready.
+    await expect(canvas).toHaveAttribute("aria-busy", "false");
+    const frame = await canvas.screenshot();
+    expect.soft(frame.equals(empty), material + " with " + texture).toBe(!visible);
+    if (reference) expect.soft(frame.equals(frames.get(reference)!), material + " matches " + reference).toBe(true);
+    frames.set(material, frame);
+  }
+});
