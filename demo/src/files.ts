@@ -49,6 +49,11 @@ export async function read(files: File[], selected: string[] = []) {
     return true;
   }
   const layers = new Map<number, unknown[]>();
+  let entityVersion: string | undefined;
+  function addActor(group: number, document: unknown) {
+    if (!layers.has(group)) layers.set(group, []);
+    layers.get(group)!.push(document);
+  }
   const geometry: unknown[] = [];
   const preferred = new Map<string, { group: number; rank: number }>();
   let archiveGroup = -2;
@@ -71,6 +76,8 @@ export async function read(files: File[], selected: string[] = []) {
             throw Error("Invalid JSON at line " + text.slice(0, offset).split("\n").length);
           }
           asset.text = JSON.stringify(doc);
+          // Keep the base file if the replacement requires a newer entity version.
+          if (layer.archive !== undefined && doc["minecraft:client_entity"]) addActor(layer.archive, doc);
         }
       } catch (error) {
         stack.problems.push(layer.name + " / " + source + " · " + String(error));
@@ -175,8 +182,7 @@ export async function read(files: File[], selected: string[] = []) {
       return;
     }
     if (json["minecraft:client_entity"] || json["minecraft:attachable"]) {
-      if (!layers.has(group)) layers.set(group, []);
-      layers.get(group)!.push(json);
+      if (group < 0 || !json["minecraft:client_entity"]) addActor(group, json);
       return;
     }
     if (json.sound_definitions)
@@ -254,7 +260,10 @@ export async function read(files: File[], selected: string[] = []) {
           paths: Record<string, string>;
           settings?: unknown[];
           settingsError?: string;
+          incompatible?: boolean;
+          versionError?: string;
         }[];
+        entityVersion?: string;
         visible: [number, string, string][];
       };
       try {
@@ -269,24 +278,31 @@ export async function read(files: File[], selected: string[] = []) {
         return pack;
       }
       const { views, visible } = result;
+      entityVersion = result.entityVersion;
       const assets = archives.map(() => new Map<string, Asset>());
-      for (const { index, paths, settings, settingsError } of views) {
+      for (const { index, paths, settings, settingsError, incompatible, versionError } of views) {
         const { file, entries } = archives[index];
+        if (versionError) stack.problems.push(file.name + " · Invalid engine version · " + versionError);
         if (settingsError) stack.problems.push(file.name + " · Invalid settings · " + settingsError);
         if (settings) (pack.settings ??= []).push(...settings);
         const layer: Layer = { name: file.name, file, archive: index, assets: [] };
+        // Reserve pack order before the visible files contribute attachables.
+        layers.set(index, []);
         stack.layers.push(layer);
         for (const name of Object.keys(paths).sort()) {
           const source = paths[name];
           assets[index].set(name, describe(layer, name, entries[source], source));
         }
+        if (incompatible) layers.set(index, []);
       }
       for (const [index, name, source] of visible)
         await add(assets[index].get(name)!, archives[index].entries[source], index);
+      for (const { index } of views) if (!layers.get(index)!.length) layers.delete(index);
     }
     if (geometry.length || layers.size) {
       const input = JSON.stringify({
         actors: [...layers.values()],
+        entityVersion,
         files: [...geometry, ...(pack.library?.files ?? [])],
       });
       let result;

@@ -84,6 +84,11 @@ public final class PackManifestReader {
             input.get("entry", STRING, null));
     public static final JsonDecoder<Document> DOCUMENT = input -> new Document(input.object());
 
+    static Document manifest(PackFiles<byte[]> files) {
+        String path = PackLayout.manifest(files);
+        return path == null ? null : DOCUMENT.decode(PackJson.object(files.get(path)));
+    }
+
     /** A view of the original document. Optional sections are read only when requested. */
     public record Document(JsonObject source) {
         private JsonInput input() { return JsonInput.root(source); }

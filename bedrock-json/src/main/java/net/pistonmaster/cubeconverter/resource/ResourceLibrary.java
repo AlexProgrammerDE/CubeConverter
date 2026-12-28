@@ -88,8 +88,8 @@ public final class ResourceLibrary {
             "skins.json", ResourceDocument.whole("document", "skins.json"),
             "manifest.json", ResourceDocument.whole("document", "manifest.json"));
 
-    private static final List<ResourceDocument> ACTORS = List.of(
-            ActorDocument.discovery("minecraft:client_entity"), ActorDocument.discovery("minecraft:attachable"));
+    private static final List<String> ACTOR_SECTIONS = List.of("minecraft:client_entity", "minecraft:attachable");
+    private static final List<ResourceDocument> ACTORS = ACTOR_SECTIONS.stream().map(ActorDocument::discovery).toList();
 
     private static final List<ResourceDocument> SECTIONS = List.of(
             ResourceDocument.named("animations"), ResourceDocument.named("animation_controllers"),
@@ -126,7 +126,12 @@ public final class ResourceLibrary {
 
     /** Already layered documents must keep their input order, including repeated identifiers. */
     public static LibraryResult resolve(LibraryInput input, int[] targetVersion) {
-        var actors = resolveActors(input.actors(), targetVersion);
+        return resolve(input, targetVersion, targetVersion);
+    }
+
+    /** The top pack caps client entity selection independently of the client's geometry support. */
+    public static LibraryResult resolve(LibraryInput input, int[] targetVersion, int[] entityVersion) {
+        var actors = resolveActors(input.actors(), targetVersion, entityVersion);
         var selected = new LinkedHashMap<Key, Selected>();
         for (int i = 0; i < input.files().size(); i++) {
             var document = GeometryDocument.candidate(input.files().get(i), targetVersion);
@@ -173,17 +178,22 @@ public final class ResourceLibrary {
         return result;
     }
 
-    private static List<JsonObject> resolveActors(List<List<JsonObject>> groups, int[] targetVersion) {
+    private static List<JsonObject> resolveActors(List<List<JsonObject>> groups, int[] targetVersion, int[] entityVersion) {
         var layers = new LinkedHashMap<Key, EntityLayers>();
         for (var group : groups) {
-            var candidates = new LinkedHashMap<Key, List<JsonObject>>();
-            ResourceDocument.Sink collect = (kind, id, actor) ->
-                    candidates.computeIfAbsent(new Key(kind, id), ignored -> new ArrayList<>()).add(actor);
+            var candidates = new LinkedHashMap<Key, List<EntityLayers.Definition>>();
             for (var doc : group) {
-                var root = JsonInput.root(doc);
-                for (var section : ACTORS) section.read(root, collect);
+                for (String section : ACTOR_SECTIONS) {
+                    var definition = ActorDocument.candidate(doc, section);
+                    if (definition == null) continue;
+                    candidates.computeIfAbsent(new Key(section, definition.identifier()), ignored -> new ArrayList<>())
+                            .add(definition);
+                }
             }
-            candidates.forEach((key, values) -> layers.computeIfAbsent(key, ignored -> new EntityLayers(targetVersion)).add(values));
+            candidates.forEach((key, values) -> {
+                var target = key.section.equals("minecraft:client_entity") ? entityVersion : targetVersion;
+                layers.computeIfAbsent(key, ignored -> new EntityLayers(target)).addPack(values);
+            });
         }
         var result = new ArrayList<JsonObject>();
         layers.forEach((key, layer) -> {
