@@ -101,6 +101,66 @@ class ResourceParityTest {
         assertEquals(2F, resources.environment(biome).lighting().sun().illuminance().keys().firstEntry().getValue());
     }
 
+    @Test void oldBiomesCopyTheAmbientSoundsUnderwaterAndSupplyTheAdditionChance() {
+        var document = PackJson.object("""
+                {"format_version":"1.21.110","minecraft:client_biome":{"description":{"identifier":"test:marsh"},
+                 "components":{"minecraft:ambient_sounds":{"loop":"rain","mood":"wind","addition":"frog"}}}}
+                """);
+        var biome = ClientBiome.read(document);
+        var sounds = new ClientBiome.Ambience("rain", "wind", new ClientBiome.Addition("frog", 0.0111F));
+        assertEquals(sounds, biome.ambience(false));
+        assertEquals(sounds, biome.ambience(true));
+        assertEquals("frog", biome.components().getAsJsonObject("minecraft:ambient_sounds").get("addition").getAsString());
+    }
+
+    @Test void modernBiomesUseSeparateUnderwaterSoundsAndFallBackPastInvalidOverrides() {
+        var valid = layer(Map.of("biomes/marsh.client_biome.json", bytes("""
+                {"format_version":"1.21.120","minecraft:client_biome":{"description":{"identifier":"test:marsh"},
+                 "components":{"minecraft:ambient_sounds":{"loop":"rain","underwater_mood":"cave",
+                  "addition":{"asset":"frog","chance":0.1},"underwater_addition":{"asset":"fish","chance":0.2}}}}}
+                """)));
+        var broken = layer(Map.of("biomes/first.client_biome.json", bytes("""
+                {"format_version":"1.21.120","minecraft:client_biome":{"description":{"identifier":"test:marsh"},
+                 "components":{"minecraft:ambient_sounds":{"underwater_addition":"fish"}}}}
+                """)));
+        var missing = layer(Map.of("biomes/last.client_biome.json", bytes("""
+                {"format_version":"1.21.120","minecraft:client_biome":{"description":{"identifier":"test:marsh"}}}
+                """)));
+        var errors = new ArrayList<PackResources.Problem>();
+        var pack = new PackResources(List.of(valid, broken, missing), "1.26.70", errors::add);
+        var biome = pack.biomes().get("test:marsh");
+        assertEquals(new ClientBiome.Ambience("rain", null, new ClientBiome.Addition("frog", 0.1F)), biome.ambience(false));
+        assertEquals(new ClientBiome.Ambience(null, "cave", new ClientBiome.Addition("fish", 0.2F)), biome.ambience(true));
+        assertEquals(2, errors.size());
+    }
+
+    @Test void clientBiomeQueriesUseTheComponentSetFromTheFileVersion() {
+        String biome = """
+                {"format_version":"%s","minecraft:client_biome":{"description":{"identifier":"test:forest"},
+                 "components":{"minecraft:grass_appearance":{"color":"#12cccc","grass_is_shaded":true},
+                  "minecraft:biome_music":{"music_definition":"forest","volume_multiplier":0.5,"underwater_music":true},
+                  "minecraft:water_identifier":{"water_identifier":"test:water"},
+                  "minecraft:precipitation":{"blue_spores":0.75},
+                  "minecraft:cubemap_identifier":{"cubemap_identifier":"test:sky"}}}}
+                """;
+        var first = ClientBiome.read(PackJson.object(biome.formatted("1.21.40")));
+        assertEquals(new ClientBiome.Music(null, 0.5F, false), first.music());
+        assertNull(first.waterIdentifier());
+        var water = ClientBiome.read(PackJson.object(biome.formatted("1.21.70")));
+        assertEquals("test:water", water.waterIdentifier());
+        assertEquals("forest", water.music().definition());
+        assertFalse(water.grass().shaded());
+        var grass = ClientBiome.read(PackJson.object(biome.formatted("1.21.100")));
+        assertTrue(grass.grass().shaded());
+        assertFalse(grass.music().underwaterMusic());
+        assertEquals(0F, grass.precipitation().blueSpores());
+        var spores = ClientBiome.read(PackJson.object(biome.formatted("1.21.110")));
+        assertTrue(spores.music().underwaterMusic());
+        assertEquals(0.75F, spores.precipitation().blueSpores());
+        assertNull(spores.cubemapIdentifier());
+        assertEquals("test:sky", ClientBiome.read(PackJson.object(biome.formatted("1.21.130"))).cubemapIdentifier());
+    }
+
     @Test void legacySubpacksDefaultToTheLastDeclaredFolder() {
         var doc = PackManifestReader.DOCUMENT.decode(PackJson.object("""
                 {"format_version":2,"subpacks":[{"folder_name":"first","memory_tier":1},
