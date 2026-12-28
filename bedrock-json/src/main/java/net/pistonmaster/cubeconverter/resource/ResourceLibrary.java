@@ -61,7 +61,8 @@ public final class ResourceLibrary {
     public static final ResourceSchema<ClientBiome> BIOMES = ResourceSchema.described("minecraft:client_biome", ClientBiome.DECODER);
     public static final ResourceSchema<FogSettings> FOG = ResourceSchema.described("minecraft:fog_settings", FogSettings.DECODER);
     public static final ResourceSchema<ParticleDefinition> PARTICLES = ResourceSchema.described("particle_effect", ParticleDefinition.DECODER);
-    public static final ResourceSchema<BlockCulling> CULLING = ResourceSchema.described("minecraft:block_culling_rules", BlockCulling.DECODER);
+    public static final ResourceSchema<BlockCulling> CULLING = ResourceSchema.described("minecraft:block_culling_rules",
+            BlockCulling.fileDecoder(Integer.MAX_VALUE));
     public static final ResourceSchema<SoundDefinition> SOUNDS = new ResourceSchema<>("sound_definitions",
             (in, sink) -> soundDefinitions(in.object()).forEach((name, value) -> sink.add("sound_definitions", name, value)),
             (in, library, id) -> SoundDefinition.DECODER.decode(in));

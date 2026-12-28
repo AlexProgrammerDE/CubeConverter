@@ -1,6 +1,7 @@
 package net.pistonmaster.cubeconverter.resource;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import net.pistonmaster.cubeconverter.animation.Expression;
 import net.pistonmaster.cubeconverter.animation.ExpressionReader;
 import net.pistonmaster.cubeconverter.codec.CodecException;
@@ -15,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -232,6 +234,150 @@ class ResourceParityTest {
         assertEquals(anchors.get(0), anchors.get(1));
         assertEquals(.5F, components.clipping().hide().margin());
         assertEquals(2F, components.clipping().minHidden());
+    }
+
+    private static JsonObject cullingFile() {
+        return PackJson.object("""
+                {"format_version":"1.21.80","minecraft:block_culling_rules":{"description":{"identifier":"demo:block"},
+                 "rules":[{"direction":"south","geometry_part":{"bone":"panel"}}]}}
+                """);
+    }
+
+    @Test void modernCullingConditionsAreCaseInsensitive() {
+        var file = PackJson.object("""
+                {"format_version":"1.21.80","minecraft:block_culling_rules":{"description":{"identifier":"demo:block"},
+                 "rules":[{"direction":"SOUTH","geometry_part":{"bone":"panel"},"condition":"SAME_BLOCK"}]}}
+                """);
+        assertEquals("same_block", BlockCulling.read(file).rules().get(0).condition());
+        file.addProperty("format_version", "1.21.80-beta");
+        assertThrows(CodecException.class, () -> BlockCulling.read(file));
+        file.addProperty("format_version", "1.21.80+test");
+        assertEquals("same_block", BlockCulling.read(file).rules().get(0).condition());
+    }
+
+    @Test void anInvalidCullingFileCannotOverrideLowerRules() {
+        var baseDoc = cullingFile();
+        var base = layer(Map.of("block_culling/base.json", bytes(baseDoc.toString())));
+        var doc = cullingFile();
+        var rule = doc.getAsJsonObject("minecraft:block_culling_rules").getAsJsonArray("rules").get(0).getAsJsonObject();
+        rule.getAsJsonObject("geometry_part").addProperty("bone", "override");
+        doc.remove("format_version");
+        assertEquals("override", BlockCulling.read(doc).rules().get(0).bone());
+        String fragment = doc.toString();
+        doc.addProperty("format_version", "1.20.60");
+        rule.addProperty("condition", "same_block");
+        String condition = doc.toString();
+        rule.remove("condition");
+        rule.addProperty("cull_against_full_and_opaque", false);
+        for (String invalid : List.of(fragment, condition, doc.toString())) {
+            var top = layer(Map.of("block_culling/top.json", bytes(invalid)));
+            var problems = new ArrayList<PackResources.Problem>();
+            var pack = new PackResources(List.of(base, top), "1.26.70", problems::add);
+            assertEquals("panel", pack.blockCulling().get("demo:block").rules().get(0).bone(), invalid);
+            assertEquals(List.of("block_culling/top.json"), problems.stream().map(PackResources.Problem::path).toList());
+        }
+    }
+
+    @Test void versionedCullingSelectsAWholeBoneOrACompleteCubeFace() {
+        var doc = PackJson.object("""
+                {"format_version":"1.21.80","minecraft:block_culling_rules":{"description":{"identifier":"demo:block"},
+                 "rules":[{"direction":"south","geometry_part":{"bone":"panel","cube":0,"face":"north"}}]}}
+                """);
+        var rule = doc.getAsJsonObject("minecraft:block_culling_rules").getAsJsonArray("rules").get(0).getAsJsonObject();
+        var part = rule.getAsJsonObject("geometry_part");
+        assertEquals(0, BlockCulling.read(doc).rules().get(0).cube());
+        part.remove("face");
+        assertThrows(CodecException.class, () -> BlockCulling.read(doc));
+        part.remove("cube");
+        assertEquals(-1, BlockCulling.read(doc).rules().get(0).cube());
+        part.addProperty("face", "north");
+        assertThrows(CodecException.class, () -> BlockCulling.read(doc));
+    }
+
+    @Test void cubeIndicesRequireAnIntegerTokenEvenWhenTheValueIsIntegral() {
+        var doc = cullingFile();
+        var rule = doc.getAsJsonObject("minecraft:block_culling_rules").getAsJsonArray("rules").get(0).getAsJsonObject();
+        var part = rule.getAsJsonObject("geometry_part");
+        part.addProperty("face", "north");
+        for (String token : List.of("0.0", "0e0", "2e0")) {
+            part.add("cube", JsonParser.parseString(token));
+            assertThrows(CodecException.class, () -> BlockCulling.read(doc), token);
+        }
+        part.addProperty("cube", 0);
+        assertEquals(0, BlockCulling.read(doc).rules().get(0).cube());
+    }
+
+    @Test void cullingRejectsVersionsOutsideTheSupportedSchemaRange() {
+        var doc = cullingFile();
+        doc.addProperty("format_version", "1.21.79");
+        assertEquals("panel", BlockCulling.read(doc).rules().get(0).bone());
+        for (String version : List.of("1.20.59", "1.20.60-alpha", "1.21.080", "1.21.80-beta.01", "1.21.81", "1.26.70")) {
+            doc.addProperty("format_version", version);
+            assertThrows(CodecException.class, () -> BlockCulling.read(doc), version);
+        }
+    }
+
+    @Test void cullingFilesAcceptShortVersionsAndVersionSuffixes() {
+        var doc = cullingFile();
+        doc.add("format_version", JsonParser.parseString("[1,21,80]"));
+        assertEquals(1, BlockCulling.read(doc).rules().size());
+        for (String version : List.of("1.21", "1.21.80-beta", "1.21.80+test")) {
+            doc.addProperty("format_version", version);
+            assertEquals(1, BlockCulling.read(doc).rules().size(), version);
+        }
+        doc.addProperty("format_version", 1.21);
+        assertEquals(1, BlockCulling.read(doc).rules().size());
+    }
+
+    @Test void cullingVersionsRequireIntegerTuplesOrValidSemanticVersions() {
+        var doc = cullingFile();
+        var invalid = PackJson.object("""
+                {"object":{"major":1,"minor":21,"patch":80},"decimal":[1,21,80.0],"string":[1,"21",80],
+                 "trailingZero":1.210,"exponent":1.21e0,"short":[1,21],"suffix":"1.21-beta","build":"1.21+test"}
+                """);
+        for (var entry : invalid.entrySet()) {
+            doc.add("format_version", entry.getValue());
+            assertThrows(CodecException.class, () -> BlockCulling.read(doc), entry.getKey());
+        }
+    }
+
+    @Test void libraryChecksTheCullingVersionWhenReadingSelectedRules() {
+        var doc = cullingFile();
+        doc.remove("format_version");
+        var manifest = new PackManifest(new PackManifest.Id(new UUID(0, 1), "1"), List.of());
+        var pack = new ResourceLibrary.Pack(manifest, Map.of("block_culling/panel.json", doc));
+        var library = new ResourceLibrary(List.of(pack));
+        assertEquals(List.of("demo:block"), library.names("minecraft:block_culling_rules"));
+        var error = assertThrows(CodecException.class, () -> library.get(ResourceLibrary.CULLING, "demo:block"));
+        assertEquals("block_culling/panel.json.format_version", error.diagnostic().path());
+    }
+
+    @Test void unsupportedCullingFieldsRejectTheFileAtEveryLevel() {
+        var doc = cullingFile();
+        var rule = doc.getAsJsonObject("minecraft:block_culling_rules").getAsJsonArray("rules").get(0).getAsJsonObject();
+        var definition = doc.getAsJsonObject("minecraft:block_culling_rules");
+        for (var object : List.of(doc, definition, definition.getAsJsonObject("description"), rule,
+                rule.getAsJsonObject("geometry_part"))) {
+            object.addProperty("custom", true);
+            assertThrows(CodecException.class, () -> BlockCulling.read(doc));
+            object.remove("custom");
+        }
+    }
+
+    @Test void duplicateCullingPartsConflictEvenWhenTheirNeighborDirectionsDiffer() {
+        var doc = PackJson.object("""
+                {"format_version":"1.21.80","minecraft:block_culling_rules":{"description":{"identifier":"demo:block"},
+                 "rules":[{"direction":"south","geometry_part":{"bone":"panel","cube":0,"face":"north"}},
+                          {"direction":"west","geometry_part":{"bone":"panel","cube":0,"face":"north"}}]}}
+                """);
+        assertThrows(CodecException.class, () -> BlockCulling.read(doc));
+        var rules = doc.getAsJsonObject("minecraft:block_culling_rules").getAsJsonArray("rules");
+        var second = rules.get(1).getAsJsonObject().getAsJsonObject("geometry_part");
+        second.addProperty("face", "south");
+        assertEquals(2, BlockCulling.read(doc).rules().size());
+        second.addProperty("face", "north");
+        second.addProperty("bone", "PANEL");
+        assertEquals(2, BlockCulling.read(doc).rules().size());
     }
 
     @Test void distinguishesAbsentCubeFromInvalidAuthoredIndices() {
