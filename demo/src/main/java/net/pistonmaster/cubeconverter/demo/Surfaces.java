@@ -67,13 +67,8 @@ final class Surfaces {
         return entity.controllers().stream().anyMatch(ref -> definitions.containsKey(ref.identifier()));
     }
 
-    Map<String, ActorMaterials.Effective> effective() {
-        var result = new HashMap<String, ActorMaterials.Effective>();
-        for (String id : entity.resources().materials().values()) {
-            var resolved = materials.resolve(id);
-            if (resolved != null) result.put(id, resolved);
-        }
-        return result;
+    ActorMaterials.Effective effective(String id) {
+        return materials.resolve(id);
     }
 
     List<Layer> evaluate(Runnable animate) {

@@ -10,7 +10,7 @@ export interface Model {
   itemBone(slot: string, firstPerson: boolean): string;
   bindings(): string;
   compose(doc: string, index: number, parent: string): void;
-  materials(): string;
+  material(id: string): string;
   texture(alias: string, width: number, height: number, mask: string): void;
   scene(): string;
   actor(resources: string): void;
