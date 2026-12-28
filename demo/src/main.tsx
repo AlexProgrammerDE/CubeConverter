@@ -561,7 +561,10 @@ function App() {
                   <input
                     type="checkbox"
                     checked={follow}
-                    onChange={(e) => setFollow(e.target.checked)}
+                    onChange={(e) => {
+                      setFollow(e.target.checked);
+                      if (e.target.checked) setManual(false);
+                    }}
                   />{" "}
                   Follow render controllers
                 </label>

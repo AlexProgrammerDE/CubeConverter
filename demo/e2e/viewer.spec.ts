@@ -298,6 +298,74 @@ test("compiled poses retain their matrices across animation samples", () => {
   expect(first[13]).toBe(3);
 });
 
+test("actor mesh aliases mask voxels while the render controller colors them", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?example=pip");
+  const json = (value: unknown) => strToU8(JSON.stringify(value));
+  const image = (a: number, b: number) => new Uint8Array([
+    0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 32, 40,
+    0, 0, 255, a, 0, 0, 255, b,
+  ]);
+  const files = zipSync({
+    "textures/mask.tga": image(1, 2),
+    "textures/show.tga": image(255, 255),
+    "textures/hide.tga": image(0, 0),
+    "model.json": json({
+      format_version: "1.21.0",
+      "minecraft:geometry": [{
+        description: { identifier: "geometry.sprite", texture_width: 2, texture_height: 1 },
+        bones: [{
+          name: "sprite",
+          texture_meshes: ["MiXeD", "missing", "textures/show"].map((texture) => ({
+            texture, rotation: [90, 0, 0],
+          })),
+        }],
+      }],
+    }),
+    "actor.json": json({
+      "minecraft:client_entity": {
+        description: {
+          identifier: "test:sprite",
+          geometry: { default: "geometry.sprite" },
+          textures: { mixed: "textures/mask", on: "textures/show", off: "textures/hide" },
+          materials: { default: "entity_alphatest" },
+          render_controllers: ["controller.render.sprite"],
+        },
+      },
+    }),
+    "render.json": json({
+      render_controllers: {
+        "controller.render.sprite": {
+          geometry: "Geometry.default",
+          textures: ["q.variant == 2 ? Texture.off : Texture.on"],
+          part_visibility: [{ sprite: "q.variant != 0" }],
+          materials: [{ "*": "Material.default" }],
+        },
+      },
+    }),
+  });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "meshes.zip", mimeType: "application/zip", buffer: Buffer.from(files),
+  });
+  const canvas = page.locator("canvas");
+  const layers = page.getByLabel("Rendered layers");
+  await expect(layers).toContainText("textures/show");
+  await expect(page.locator("small")).toContainText("1 cube");
+  await page.getByRole("button", { name: "Actor inputs" }).click();
+  const variant = page.getByRole("slider", { name: "Variant" });
+  const empty = await canvas.screenshot();
+  await variant.press("ArrowRight");
+  await expect.poll(async () => (await canvas.screenshot()).equals(empty)).toBe(false);
+  await variant.press("ArrowRight");
+  await expect(layers).toContainText("textures/hide");
+  await expect.poll(async () => (await canvas.screenshot()).equals(empty)).toBe(true);
+
+  await page.getByLabel("Texture", { exact: true }).selectOption({ label: "textures/show.tga" });
+  await expect(page.locator("small")).toContainText("6 cubes");
+  await page.getByRole("checkbox", { name: "Follow render controllers" }).check();
+  await expect(page.locator("small")).toContainText("1 cube");
+});
+
 test("scrub and inspect a pose while exporting the original model", async ({ page, baseURL }) => {
   const errors: string[] = [];
   // The bundled example must work with only the files served by the site.

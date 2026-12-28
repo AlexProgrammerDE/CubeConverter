@@ -437,14 +437,24 @@ public final class Viewer {
                 cube.getInflate(), uv.getUvMap(), uv.getUvRotation(), uv.getUvType() == UVMap.UVType.BOX, uv.getMaterialInstances());
     }
 
+    private boolean followsLayers() {
+        return following && surfaces != null && surfaces.available();
+    }
+
     @JSExport
-    public String meshAliases() {
-        var aliases = new LinkedHashSet<String>();
+    public String meshTextures() {
+        var textures = new LinkedHashMap<String, String>();
+        var paths = surfaces == null ? Map.<String, String>of() : surfaces.entity().resources().textures();
+        boolean layered = followsLayers();
         for (var bone : selected.bones()) {
             if (bone.getGeometry().neverRender()) continue;
-            for (var mesh : bone.getGeometry().textureMeshes()) aliases.add(mesh.texture());
+            for (var mesh : bone.getGeometry().textureMeshes()) {
+                var alias = mesh.texture();
+                var path = paths.get(BedrockNames.lowercase(alias));
+                if (path != null || !layered) textures.put(alias, path == null ? "" : path);
+            }
         }
-        return JsonCodecs.STRING.elements().encode(aliases).toString();
+        return JsonCodecs.STRING.map().encode(textures).toString();
     }
 
     /** The browser decodes the selected PNG. Only its opacity is needed for extrusion. */
@@ -465,7 +475,9 @@ public final class Viewer {
         var boxes = new ArrayList<Box>();
         bone.getCubes().values().forEach(cube -> boxes.add(box(cube)));
 
-        for (var cube : TextureMeshExporter.cubes(bone, selected, 4096)) boxes.add(box(cube));
+        var meshes = followsLayers() ? TextureMeshExporter.layerCubes(bone, selected, 4096)
+                : TextureMeshExporter.cubes(bone, selected, 4096);
+        for (var cube : meshes) boxes.add(box(cube));
         return boxes;
     }
 
@@ -665,7 +677,7 @@ public final class Viewer {
         private List<Surfaces.Layer> layers;
 
         void animate(Runnable sample) {
-            if (following && surfaces != null && surfaces.available()) layers = surfaces.evaluate(sample);
+            if (followsLayers()) layers = surfaces.evaluate(sample);
             else sample.run();
         }
 
