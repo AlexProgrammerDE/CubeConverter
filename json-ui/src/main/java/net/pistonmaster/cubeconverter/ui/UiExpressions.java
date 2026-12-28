@@ -219,7 +219,7 @@ public final class UiExpressions {
                     : numericEquals(left, right));
             case "+" -> strings ? unquoted(concatenated(left) + concatenated(right))
                     : arithmetic(operator, left, right);
-            case "-" -> isString(left) ? unquoted(text(left).replace(stringArgument(right), ""))
+            case "-" -> isString(left) ? unquoted(text(left).replace(stringArgument(right), ""), true)
                     : isString(right) ? left
                     : arithmetic(operator, left, right);
             case "*" -> isString(left) ? format(text(left), stringArgument(right))
@@ -279,8 +279,17 @@ public final class UiExpressions {
     }
 
     private static JsonElement unquoted(final String value) {
+        return unquoted(value, false);
+    }
+
+    private static JsonElement unquoted(final String value, final boolean preserveMixedLabel) {
         if (value.length() > MAX_STRING_BYTES || value.getBytes(StandardCharsets.UTF_8).length > MAX_STRING_BYTES) {
             throw new IllegalArgumentException("UI expression string exceeds limits");
+        }
+        // Stripping menu markers must not truncate mixed labels such as 1.16K or 12/35.
+        if (preserveMixedLabel) {
+            final var number = FLOAT_PREFIX.matcher(value);
+            if (number.find() && number.end() < value.length()) return new JsonPrimitive(value);
         }
         final var integer = INTEGER_PREFIX.matcher(value);
         // The native reader tries an integer prefix before a float, even after a string operation.
