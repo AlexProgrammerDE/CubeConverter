@@ -298,4 +298,16 @@ class ParticleComponentsTest {
         assertEquals("pop", leaf.sound());
         assertEquals("start", leaf.log());
     }
+
+    @Test void hexParticleTintsUseTheAuthoredHighByteWhileRgbArraysDefaultToOpaque() {
+        var tint = ParticleComponents.Tint.read(json("""
+                {"gradient":["#4080c0","#ff4080c0",[0.25,0.5,0.75],"#804080c0"],"interpolant":"v.age"}
+                """));
+        var shortHex = tint.stops().get(0).color();
+        assertEquals(tint.stops().get(1).color().subList(0, 3), shortHex.subList(0, 3));
+        assertEquals(new Expression.Constant(0), shortHex.get(3));
+        assertEquals(new Expression.Constant(1), tint.stops().get(1).color().get(3));
+        assertEquals(new Expression.Constant(1), tint.stops().get(2).color().get(3));
+        assertEquals(new Expression.Constant(128 / 255F), tint.stops().get(3).color().get(3));
+    }
 }

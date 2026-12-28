@@ -2,6 +2,7 @@ import { collect, resourceKey, type Library } from "./actors";
 import { parse, type ParseError } from "jsonc-parser";
 import { unzipSync } from "fflate";
 import { Studio, Viewer } from "./runtime";
+import { singleChannel } from "./textures";
 import type { example } from "./example";
 
 export type Asset = {
@@ -27,6 +28,8 @@ export type Pack = typeof example & {
   skeletons?: typeof example.models;
   paths?: Record<string, string>;
   looseTextures?: Set<string>;
+  singleChannel?: Set<string>;
+  tgaPixels?: Map<string, ImageData>;
   sounds?: Record<string, string>;
   samples?: Record<string, [string, number, number]>;
   tiles?: Record<string, string>;
@@ -103,11 +106,14 @@ export async function read(files: File[], selected: string[] = []) {
     }
     if (/\.(png|jpe?g|tga)$/i.test(label)) {
       let image: Blob;
+      let gray: boolean;
+      let rgba: ImageData | undefined;
       if (/\.tga$/i.test(label)) {
-        const { width, height, argb } = Viewer.tga(
+        const { width, height, channels, argb } = Viewer.tga(
           new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length),
           Math.floor(budget / 4),
         );
+        gray = channels === 1;
         budget -= argb.byteLength;
         const canvas = new OffscreenCanvas(width, height);
         const context = canvas.getContext("2d")!;
@@ -116,15 +122,21 @@ export async function read(files: File[], selected: string[] = []) {
           pixels.data[i * 4] = (value >>> 16) & 255;
           pixels.data[i * 4 + 1] = (value >>> 8) & 255;
           pixels.data[i * 4 + 2] = value & 255;
-          pixels.data[i * 4 + 3] = value >>> 24;
+          const alpha = value >>> 24;
+          pixels.data[i * 4 + 3] = alpha;
+          // A canvas snapshot drops RGB at zero alpha and rounds low-alpha colors.
+          if (alpha < 255 && (value & 0xffffff) !== 0) rgba = pixels;
         });
         context.putImageData(pixels, 0, 0);
         image = await canvas.convertToBlob();
       } else {
         const type = /\.jpe?g$/i.test(label) ? "image/jpeg" : "image/png";
+        gray = singleChannel(bytes);
         image = new Blob([bytes.slice()], { type });
       }
       const url = URL.createObjectURL(image);
+      if (gray) (pack.singleChannel ??= new Set()).add(url);
+      if (rgba) (pack.tgaPixels ??= new Map()).set(url, rgba);
       const paths = (pack.paths ??= Object.create(null));
       const dot = label.lastIndexOf(".");
       const base = label.slice(0, dot);
@@ -316,6 +328,7 @@ export async function read(files: File[], selected: string[] = []) {
 }
 
 export function release(pack: Pack) {
+  pack.tgaPixels?.clear();
   for (const url of Object.values(pack.sounds ?? {})) URL.revokeObjectURL(url);
   for (const texture of pack.textures)
     if (texture.url.startsWith("blob:")) URL.revokeObjectURL(texture.url);

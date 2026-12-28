@@ -148,17 +148,61 @@ const depth: Record<string, T.DepthModes> = {
   Always: T.AlwaysDepth,
 };
 
+function previewTextures(manager: T.LoadingManager, limit: number) {
+  const resized = new WeakMap<ImageData, ImageData>();
+  return {
+    loader: new T.TextureLoader(manager),
+    fit(image: ImageData) {
+      const longest = Math.max(image.width, image.height);
+      if (longest <= limit) return image;
+      const cached = resized.get(image);
+      if (cached) return cached;
+      const width = Math.max(1, Math.floor((image.width * limit) / longest));
+      const height = Math.max(1, Math.floor((image.height * limit) / longest));
+      const scaled = new ImageData(width, height);
+      // Three.js only resizes DOM images. Copy nearest texels without premultiplying their RGB.
+      const source = new Uint32Array(image.data.buffer, image.data.byteOffset, image.width * image.height);
+      const target = new Uint32Array(scaled.data.buffer);
+      for (let y = 0; y < height; y++) {
+        const row = Math.floor(((y + 0.5) * image.height) / height) * image.width;
+        for (let x = 0; x < width; x++) {
+          const column = Math.floor(((x + 0.5) * image.width) / width);
+          target[y * width + x] = source[row + column];
+        }
+      }
+      resized.set(image, scaled);
+      return scaled;
+    },
+  };
+}
+
 function surface(
   preview: Preview,
   id: string,
   url: string | undefined,
   unlit: boolean,
   overlay: boolean,
-  textures: T.TextureLoader,
+  textures: ReturnType<typeof previewTextures>,
 ) {
   const flags = preview.materials[id];
   const features = [...(flags?.defines ?? []), ...(flags?.states ?? [])].join(" ").toLowerCase();
-  const map = url ? textures.load(url) : null;
+  const pixels = url && preview.pack.tgaPixels?.get(url);
+  let map: T.Texture | null = null;
+  if (pixels) {
+    map = new T.Texture(textures.fit(pixels));
+    map.needsUpdate = true;
+  } else if (url) {
+    map = textures.loader.load(url, (texture) => {
+      if (!preview.singleChannel?.has(url)) return;
+      // Share the source and UV animation. Opacity samples the uncorrected gray byte.
+      const opacity = texture.clone();
+      opacity.colorSpace = T.NoColorSpace;
+      opacity.offset = texture.offset;
+      opacity.repeat = texture.repeat;
+      material.alphaMap = opacity;
+      material.needsUpdate = true;
+    });
+  }
   if (map) {
     map.colorSpace = T.SRGBColorSpace;
     map.magFilter = map.minFilter = T.NearestFilter;
@@ -238,7 +282,12 @@ function shade(material: Surface, layer: Layer, frame: Frame) {
   }
 }
 
-function modelGroup(root: T.Group, preview: Preview, textures: T.TextureLoader, unlit = false) {
+function modelGroup(
+  root: T.Group,
+  preview: Preview,
+  textures: ReturnType<typeof previewTextures>,
+  unlit = false,
+) {
   const overrides = new Map<string, string>();
   let signature = "",
     wire = false,
@@ -252,6 +301,7 @@ function modelGroup(root: T.Group, preview: Preview, textures: T.TextureLoader, 
     root.clear();
     for (const { material } of surfaces.values()) {
       material.map?.dispose();
+      material.alphaMap?.dispose();
       material.dispose();
     }
     surfaces.clear();
@@ -415,7 +465,7 @@ export function mount(canvas: HTMLCanvasElement, preview: Preview, initial: Fram
   }, draw);
   loading.onStart = () => canvas.setAttribute("aria-busy", "true");
   canvas.setAttribute("aria-busy", "false");
-  const textures = new T.TextureLoader(loading);
+  const textures = previewTextures(loading, renderer.capabilities.maxTextureSize);
   const base = modelGroup(root, preview, textures);
   let attached: ReturnType<typeof modelGroup> | undefined;
   let grip = 0,
