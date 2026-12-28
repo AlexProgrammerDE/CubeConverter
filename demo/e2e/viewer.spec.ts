@@ -385,6 +385,7 @@ test("entity playback recovers from interrupted vanilla resource downloads", asy
     const path = route.request().url();
     if (path.endsWith("/sheep.animation_controllers.json")) {
       if (++controllers === 1) return route.fulfill({ status: 503 });
+      if (controllers === 2) return route.fulfill({ json: { animation_controllers: {} } });
       return route.fulfill({
         json: {
           animation_controllers: {
@@ -395,6 +396,7 @@ test("entity playback recovers from interrupted vanilla resource downloads", asy
     }
     if (path.endsWith("/look_at_target.animation.json")) {
       if (++clips === 1) return route.fulfill({ body: '{"animations": {' });
+      if (clips === 2) return route.fulfill({ status: 502 });
       return route.fulfill({
         json: { animations: { "animation.common.look_at_target": { loop: true } } },
       });
@@ -414,6 +416,52 @@ test("entity playback recovers from interrupted vanilla resource downloads", asy
   await page.goto("/?example=sheepomelon");
   const state = page.getByLabel("Controller state");
   await expect(state).toContainText("move / default");
+  await expect(state).not.toContainText("Missing:");
+});
+
+test("a partial controller file cannot hide the rest of the same actor's controllers", async ({ page }) => {
+  let requests = 0;
+  await page.route("https://raw.githubusercontent.com/Mojang/bedrock-samples/**", (route) => {
+    const path = route.request().url();
+    if (path.endsWith("/llama.animation_controllers.json")) {
+      const move = { states: { default: { animations: ["walk"] } } };
+      return route.fulfill({
+        json: {
+          animation_controllers: {
+            "controller.animation.llama.move": move,
+            ...(requests++ ? { "controller.animation.llama.baby": { states: { default: {} } } } : {}),
+          },
+        },
+      });
+    }
+    if (path.includes("/animations/"))
+      return route.fulfill({
+        json: {
+          animations: {
+            "animation.common.look_at_target": { loop: true },
+            "animation.llama.setup": { loop: true },
+            "animation.llama.setup.v1.0": { loop: true },
+            "animation.llama.baby_transform.v1.0": { loop: true },
+            "animation.llama.baby_transform": { loop: true },
+          },
+        },
+      });
+    return route.fulfill({
+      json: {
+        render_controllers: {
+          "controller.render.llama": {
+            geometry: "Geometry.default",
+            materials: [{ "*": "Material.default" }],
+            textures: ["Texture.default"],
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/?example=frost_moose");
+  const state = page.getByLabel("Controller state");
+  await expect(state).toContainText("move / default");
+  await expect(state).toContainText("baby / default");
   await expect(state).not.toContainText("Missing:");
 });
 

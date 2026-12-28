@@ -71,24 +71,47 @@ for (const key of ["move", "baby"])
     "a3b394c507a6b11a3c6f61552e778ff5c4b89fd2/resource_pack/animation_controllers/polar_bear.animation_controllers.json",
   );
 
-async function download(url: string): Promise<Document> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+// A successful HTTP response can still be an incomplete document. Validate
+// every indexed reference before sharing the response with other actors.
+const expected = new Map<string, string[]>();
+for (const [id, path] of locations) {
+  const ids = expected.get(path) ?? [];
+  ids.push(id);
+  expected.set(path, ids);
+}
+
+function complete(doc: Document, path: string) {
+  const section = path.split("/")[2] as "animation_controllers" | "animations" | "render_controllers";
+  const values = doc?.[section];
+  if (!values || typeof values !== "object" || Array.isArray(values)) return false;
+  const found = new Set(Object.entries(values)
+    .filter(([, value]) => value && typeof value === "object" && !Array.isArray(value))
+    .map(([id]) => resourceKey(id)));
+  return expected.get(path)?.every((id) => found.has(id));
+}
+
+async function download(url: string, path: string): Promise<Document> {
+  const deadline = performance.now() + 16000;
+  for (const delay of [0, 250, 750]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    const remaining = Math.ceil(deadline - performance.now());
+    if (remaining <= 0) break;
     try {
       const response = await fetch(url, {
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(Math.min(8000, remaining)),
+        cache: delay ? "reload" : "default",
         referrerPolicy: "no-referrer",
       });
       if (response.ok) {
         const errors: ParseError[] = [];
         const doc = parse(await response.text(), errors, { allowTrailingComma: true });
-        if (!errors.length && doc && typeof doc === "object" && !Array.isArray(doc)) return doc;
+        if (!errors.length && complete(doc, path)) return doc;
       } else if (response.status < 500 && ![408, 429].includes(response.status)) {
         break;
       }
     } catch {
       // A connection can fail while reading the body as well as before the headers.
     }
-    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 250));
   }
   throw Error("Could not load inherited resource");
 }
@@ -98,7 +121,7 @@ function vanilla(path: string) {
   const url = "https://raw.githubusercontent.com/Mojang/bedrock-samples/" + path;
   let request = cache.get(url);
   if (!request) {
-    request = download(url).catch(() => {
+    request = download(url, path).catch(() => {
       cache.delete(url);
       return {};
     });
