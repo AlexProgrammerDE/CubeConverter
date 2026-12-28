@@ -258,4 +258,55 @@ class ResourceParityTest {
         assertEquals(new TextureSet.Uniform(List.of(20, 255, 255, 255)), set.color());
         assertEquals(new TextureSet.Uniform(List.of(1, 0, 128)), set.metalnessEmissiveRoughness());
     }
+
+    @Test void waterSettingsUseTheWaveAndCausticFieldsOfTheAuthoredVersion() {
+        String water = """
+                {"format_version":"%1$s","minecraft:water_settings":{"description":{"identifier":"test:water_%2$d"},
+                 "waves":{"direction_increment":80,"sampleWidth":0.25},"biome_water_color_contribution":0.75,
+                 "caustics":{"enabled":false,"texture":"textures/water/rays"}}}
+                """;
+        var files = layer(Map.of(
+                "water/a.json", bytes(water.formatted("1.21.40", 1)),
+                "water/b.json", bytes(water.formatted("1.21.80", 2)),
+                "water/c.json", bytes(water.formatted("1.21.120", 3)),
+                "water/d.json", bytes(water.formatted("1.26.0", 4))));
+        var index = new PackResources(List.of(files), "1.26.70", error -> fail(error.cause()))
+                .index(EnvironmentSettings.WATER);
+        var original = index.get("test:water_1");
+        assertNull(original.caustics().enabled());
+        assertNull(original.waves().directionIncrement());
+        assertEquals(0.25F, original.waves().sampleWidth());
+        var rays = index.get("test:water_2");
+        assertEquals(false, rays.caustics().enabled());
+        assertEquals("textures/water/rays", rays.caustics().texture());
+        assertEquals(80F, rays.waves().directionIncrement());
+        assertEquals(0.25F, rays.waves().sampleWidth());
+        var updated = index.get("test:water_3");
+        assertNull(updated.waves().sampleWidth());
+        assertNull(updated.biomeWaterColorContribution());
+        assertEquals(0.75F, index.get("test:water_4").biomeWaterColorContribution());
+    }
+
+    @Test void colorGradingKeepsEachLuminanceBoundaryAndVersionsTemperature() {
+        String settings = """
+                {"format_version":"%1$s","minecraft:color_grading_settings":{"description":{"identifier":"test:%2$s"},
+                 "color_grading":{"shadows":{"enabled":false,"shadowsMax":0.6},
+                                  "midtones":{"contrast":[1,2,3]},
+                                  "highlights":{"enabled":true,"highlightsMin":2},
+                                  "temperature":{"enabled":true,"temperature":6500}}}}
+                """;
+        var files = layer(Map.of("color_grading/a.json", bytes(settings.formatted("1.21.40", "old")),
+                "color_grading/b.json", bytes(settings.formatted("1.21.90", "new"))));
+        var index = new PackResources(List.of(files), "1.26.70", error -> fail(error.cause()))
+                .index(EnvironmentSettings.COLOR_GRADING);
+        var grade = index.get("test:old");
+        assertEquals(false, grade.shadows().enabled());
+        assertEquals(0.6F, grade.shadows().luminanceThreshold());
+        assertEquals(List.of(1F, 2F, 3F), grade.midtones().contrast());
+        assertNull(grade.midtones().luminanceThreshold());
+        assertEquals(true, grade.highlights().enabled());
+        assertEquals(2F, grade.highlights().luminanceThreshold());
+        assertNull(grade.temperature().enabled());
+        assertEquals(6500F, index.get("test:new").temperature().temperature());
+    }
 }
