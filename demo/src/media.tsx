@@ -213,8 +213,10 @@ function Skin({ skin, pack }: { skin: Document; pack: Pack }) {
     </>
   );
 }
-const number = (x: unknown, fallback: number) =>
-  Number.isFinite(Number(x)) ? Number(x) : fallback;
+function number(x: unknown, fallback: number) {
+  const value = typeof x === "string" ? Studio.particleNumber(x) : Number(x);
+  return Number.isFinite(value) ? value : fallback;
+}
 const maxParticles = 300;
 
 type ParticleColor = [number, number, number, number];
@@ -377,8 +379,8 @@ function Particles({ effect, pack }: { effect: Document; pack: Pack }) {
         />
       </label>
       <p>
-        Approximate 2D motion with numeric settings and sprite UVs. Instant bursts repeat each particle lifetime. Expressions and events remain in
-        the definition.
+        The 2D preview uses numbers, constant MoLang expressions and sprite UVs. Instant bursts
+        repeat each particle lifetime. Runtime expressions and events remain in the definition.
       </p>
       {Object.entries<Document>(effect.curves ?? {}).map(([name, curve]) => (
         <div key={name}>
