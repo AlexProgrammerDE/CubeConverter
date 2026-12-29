@@ -214,6 +214,9 @@ function Skin({ skin, pack }: { skin: Document; pack: Pack }) {
   );
 }
 function number(x: unknown, fallback: number) {
+  if (x && typeof x === "object" && "expression" in x && typeof x.expression === "string") {
+    x = x.expression;
+  }
   const value = typeof x === "string" ? Studio.particleNumber(x) : Number(x);
   return Number.isFinite(value) ? value : fallback;
 }
@@ -222,7 +225,7 @@ const maxParticles = 300;
 type ParticleColor = [number, number, number, number];
 const white: ParticleColor = [1, 1, 1, 1];
 
-// Cache cropped, tinted sprites within one shared budget across all flipbook frames.
+// Keep one tinted sprite per visible particle and a small set of source crops.
 function particleSprite(
   image: HTMLImageElement,
   uv: Document | undefined,
@@ -246,9 +249,11 @@ function particleSprite(
   const fps = number(flipbook?.frames_per_second, 0);
   ctx.imageSmoothingEnabled = false;
   const frames = new Map<number, Map<ParticleColor, OffscreenCanvas>>();
-  let cachedCount = 0;
-  let previous: number | undefined;
-  let data: Uint8ClampedArray;
+  // Reserve a few untinted crops so alternating frames can share readbacks.
+  const cropLimit = 8;
+  const crops = new Map<number, Uint8ClampedArray>();
+  const slots: { index: number; tint: ParticleColor; frame: OffscreenCanvas }[] = [];
+  let next = 0;
   const pixels = new ImageData(width, height);
   return (age: number, lifetime: number, tint = white) => {
     const index = count > 0 && (du || dv)
@@ -256,7 +261,8 @@ function particleSprite(
       : 0;
     const cached = frames.get(index)?.get(tint);
     if (cached) return cached;
-    if (index !== previous) {
+    let data = crops.get(index);
+    if (!data) {
       ctx.clearRect(0, 0, width, height);
       ctx.drawImage(image, (u + du * index) * sx, (v + dv * index) * sy, sw, sh, 0, 0, width, height);
       data = ctx.getImageData(0, 0, width, height).data;
@@ -264,21 +270,27 @@ function particleSprite(
         const alpha = data[gray ? i : i + 3];
         data[i + 3] = cutout ? (alpha < 128 ? 0 : 255) : alpha;
       }
-      previous = index;
+      if (crops.size === cropLimit) crops.delete(crops.keys().next().value!);
+      crops.set(index, data);
     }
-    // Keep hot frames and draw overflow tints into the original scratch canvas.
-    const frame = cachedCount < maxParticles ? new OffscreenCanvas(width, height) : sprite;
+    // Recycle the oldest canvas so late frames can also become cache hits.
+    const oldest = slots[next];
+    if (oldest) {
+      const tints = frames.get(oldest.index)!;
+      tints.delete(oldest.tint);
+      if (!tints.size) frames.delete(oldest.index);
+    }
+    const frame = oldest?.frame ?? new OffscreenCanvas(width, height);
+    slots[next] = { index, tint, frame };
+    next = (next + 1) % maxParticles;
     pixels.data.set(data);
     for (let channel = 0; channel < 3; channel++) {
       for (let i = channel; i < data.length; i += 4) pixels.data[i] *= tint[channel];
     }
     frame.getContext("2d")!.putImageData(pixels, 0, 0);
-    if (frame !== sprite) {
-      const tints = frames.get(index) ?? new Map<ParticleColor, OffscreenCanvas>();
-      tints.set(tint, frame);
-      frames.set(index, tints);
-      cachedCount++;
-    }
+    const tints = frames.get(index) ?? new Map<ParticleColor, OffscreenCanvas>();
+    tints.set(tint, frame);
+    frames.set(index, tints);
     return frame;
   };
 }

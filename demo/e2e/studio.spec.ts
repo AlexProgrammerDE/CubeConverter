@@ -116,7 +116,7 @@ const particleEffect = (
     base_UV: number[];
     size_UV: number[];
     step_UV?: number[];
-    max_frame?: number;
+    max_frame?: number | { expression: string; version: number };
     frames_per_second?: number;
   },
 ) => ({
@@ -354,7 +354,7 @@ test("particles with the same tint sample different rounded flipbook frames by a
     base_UV: [0, 0],
     size_UV: [1, 1],
     step_UV: [1, 0],
-    max_frame: 4,
+    max_frame: { expression: "2 + 2", version: 1 },
     frames_per_second: 1.5,
   });
   const effect = JSON.parse(file.buffer.toString());
