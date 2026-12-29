@@ -306,6 +306,40 @@ test("large and thin billboards retain their proportions in the particle preview
   }
 });
 
+test("manual emission waits for a trigger and releases capacity after expiry", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?example=pip");
+  const file = particleEffect("manual", "white", "particles_blend", [1, 1, 1, 0.5]);
+  const effect = JSON.parse(file.buffer.toString());
+  const components = effect.particle_effect.components;
+  delete components["minecraft:emitter_rate_steady"];
+  components["minecraft:emitter_rate_manual"] = { max_particles: 1 };
+  components["minecraft:particle_lifetime_expression"] = { max_lifetime: 0.2 };
+  await page.locator("input[type=file]").setInputFiles([
+    particleImage("white", 8, [255, 255, 255, 255]),
+    { ...file, buffer: Buffer.from(JSON.stringify(effect)) },
+  ]);
+  await expect(page.locator(".layers")).toBeVisible();
+  await page.getByRole("tab", { name: "Particles" }).click();
+  await page.getByLabel("Filter resources").fill("demo:manual");
+  const canvas = page.getByLabel("Emitter preview");
+  await expect(canvas).toHaveAttribute("aria-busy", "false");
+  const alpha = () => canvas.evaluate((c: HTMLCanvasElement) =>
+    c.getContext("2d")!.getImageData(370, 288, 1, 1).data[3],
+  );
+  expect(await alpha()).toBe(0);
+  const emit = page.getByRole("button", { name: "Emit particle", exact: true });
+  await emit.click();
+  await emit.click();
+  expect(await alpha()).toBe(128);
+  await page.getByRole("button", { name: "Play particles" }).click();
+  await expect.poll(alpha).toBe(0);
+  await page.getByRole("button", { name: "Pause particles" }).click();
+  await expect(canvas).toHaveAttribute("aria-busy", "false");
+  await emit.click();
+  expect(await alpha()).toBe(128);
+});
+
 test("paused emitters respect steady limits and spawn instant particles together", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?example=pip");

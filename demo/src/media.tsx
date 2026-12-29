@@ -277,6 +277,13 @@ function Particles({ effect, pack }: { effect: Document; pack: Pack }) {
   const [rate, set] = useState(1);
   const [paused, pause] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
   const elapsed = useRef(0);
+  const manual = effect.components?.["minecraft:emitter_rate_manual"];
+  const births = useRef<{ time: number; angle: number }[]>([]);
+  const emit = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    elapsed.current = 0;
+    births.current = [];
+  }, [effect, pack]);
   useEffect(() => {
     const ctx = canvas.current!.getContext("2d")!,
       c = effect.components ?? {};
@@ -288,9 +295,11 @@ function Particles({ effect, pack }: { effect: Document; pack: Pack }) {
       0.05,
       Math.min(60, number(get("particle_lifetime_expression")?.max_lifetime, 2)),
     );
-    const requested = burst
-      ? number(burst.num_particles, 1)
-      : Math.min(number(steady?.max_particles, maxParticles), Math.ceil(number(steady?.spawn_rate, 16) * age));
+    const requested = manual
+      ? number(manual.max_particles, maxParticles)
+      : burst
+        ? number(burst.num_particles, 1)
+        : Math.min(number(steady?.max_particles, maxParticles), Math.ceil(number(steady?.spawn_rate, 16) * age));
     const count = Math.max(0, Math.min(maxParticles, Math.floor(requested)));
     const speed = number(get("particle_initial_speed"), 1);
     const gravity = number(get("particle_motion_dynamic")?.linear_acceleration?.[1], 0);
@@ -317,9 +326,13 @@ function Particles({ effect, pack }: { effect: Document; pack: Pack }) {
       ctx.clearRect(0, 0, 720, 360);
       if (!scale || !count) return;
       ctx.imageSmoothingEnabled = !cutout;
-      for (let i = 0; i < count; i++) {
-        const t = (elapsed.current + (burst ? 0 : (age * i) / count)) % age,
-          angle = i * 2.4;
+      const live = births.current;
+      while (live.length && elapsed.current - live[0].time >= age) live.shift();
+      for (let i = 0; i < (manual ? live.length : count); i++) {
+        const t = manual
+          ? elapsed.current - live[i].time
+          : (elapsed.current + (burst ? 0 : (age * i) / count)) % age,
+          angle = manual ? live[i].angle : i * 2.4;
         const x = 360 + Math.sin(angle) * t * speed * 55,
           y = 284 - 64 * (t * speed * (0.6 + 0.4 * Math.cos(angle)) + (gravity * t * t) / 2);
         const color = colors[Math.floor((t / age) * colors.length)];
@@ -336,8 +349,18 @@ function Particles({ effect, pack }: { effect: Document; pack: Pack }) {
       }
       if (!paused) frame = requestAnimationFrame(draw);
     }
+    let ready = false;
+    if (manual) {
+      emit.current = () => {
+        if (births.current.length >= count) return;
+        const previous = births.current.at(-1);
+        births.current.push({ time: elapsed.current, angle: previous ? previous.angle + 2.4 : 0 });
+        if (ready && paused) draw(last);
+      };
+    }
     function start() {
       last = performance.now();
+      ready = true;
       draw(last);
       ctx.canvas.setAttribute("aria-busy", "false");
     }
@@ -359,14 +382,16 @@ function Particles({ effect, pack }: { effect: Document; pack: Pack }) {
       image.src = texture;
     } else start();
     return () => {
+      emit.current = null;
       image.onload = image.onerror = null;
       cancelAnimationFrame(frame);
     };
-  }, [effect, rate, pack, paused]);
+  }, [effect, rate, pack, paused, manual]);
   return (
     <>
       <canvas width="720" height="360" ref={canvas} aria-label="Emitter preview" />
       <button onClick={() => pause(!paused)}>{paused ? "Play" : "Pause"} particles</button>
+      {manual && <button onClick={() => emit.current?.()}>Emit particle</button>}
       <label>
         Simulation speed · {rate}×
         <input
