@@ -214,6 +214,9 @@ function Skin({ skin, pack }: { skin: Document; pack: Pack }) {
   );
 }
 function number(x: unknown, fallback: number) {
+  if (x && typeof x === "object" && "expression" in x && typeof x.expression === "string") {
+    x = x.expression;
+  }
   const value = typeof x === "string" ? Studio.particleNumber(x) : Number(x);
   return Number.isFinite(value) ? value : fallback;
 }
@@ -222,7 +225,7 @@ const maxParticles = 300;
 type ParticleColor = [number, number, number, number];
 const white: ParticleColor = [1, 1, 1, 1];
 
-// Crop once at preview resolution, keeping transparent texels out of the tint.
+// Keep one tinted sprite per visible particle and a small set of source crops.
 function particleSprite(
   image: HTMLImageElement,
   uv: Document | undefined,
@@ -238,36 +241,56 @@ function particleSprite(
   const size = flipbook ? flipbook.size_UV : uv?.uv_size;
   const sx = image.width / number(uv?.texture_width, image.width);
   const sy = image.height / number(uv?.texture_height, image.height);
+  const u = number(origin?.[0], 0), v = number(origin?.[1], 0);
+  const du = number(flipbook?.step_UV?.[0], 0), dv = number(flipbook?.step_UV?.[1], 0);
+  const sw = number(size?.[0], flipbook ? 1 : image.width / sx) * sx;
+  const sh = number(size?.[1], flipbook ? 1 : image.height / sy) * sy;
+  const count = number(flipbook?.max_frame, 0);
+  const fps = number(flipbook?.frames_per_second, 0);
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(
-    image,
-    number(origin?.[0], 0) * sx,
-    number(origin?.[1], 0) * sy,
-    number(size?.[0], flipbook ? 1 : image.width / sx) * sx,
-    number(size?.[1], flipbook ? 1 : image.height / sy) * sy,
-    0,
-    0,
-    width,
-    height,
-  );
-  const { data } = ctx.getImageData(0, 0, width, height);
-  for (let i = 0; i < data.length; i += 4) {
-    const alpha = data[gray ? i : i + 3];
-    data[i + 3] = cutout ? (alpha < 128 ? 0 : 255) : alpha;
-  }
-  const frames = new Map<ParticleColor, OffscreenCanvas>();
+  const frames = new Map<number, Map<ParticleColor, OffscreenCanvas>>();
+  // Reserve a few untinted crops so alternating frames can share readbacks.
+  const cropLimit = 8;
+  const crops = new Map<number, Uint8ClampedArray>();
+  const slots: { index: number; tint: ParticleColor; frame: OffscreenCanvas }[] = [];
+  let next = 0;
   const pixels = new ImageData(width, height);
-  return (tint = white) => {
-    const cached = frames.get(tint);
+  return (age: number, lifetime: number, tint = white) => {
+    const index = count > 0 && (du || dv)
+      ? Studio.particleFrame(age, lifetime, count, fps, !!flipbook.stretch_to_lifetime, !!flipbook.loop)
+      : 0;
+    const cached = frames.get(index)?.get(tint);
     if (cached) return cached;
-    // Keep hot frames and draw overflow tints into the original scratch canvas.
-    const frame = frames.size < maxParticles ? new OffscreenCanvas(width, height) : sprite;
+    let data = crops.get(index);
+    if (!data) {
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(image, (u + du * index) * sx, (v + dv * index) * sy, sw, sh, 0, 0, width, height);
+      data = ctx.getImageData(0, 0, width, height).data;
+      for (let i = 0; i < data.length; i += 4) {
+        const alpha = data[gray ? i : i + 3];
+        data[i + 3] = cutout ? (alpha < 128 ? 0 : 255) : alpha;
+      }
+      if (crops.size === cropLimit) crops.delete(crops.keys().next().value!);
+      crops.set(index, data);
+    }
+    // Recycle the oldest canvas so late frames can also become cache hits.
+    const oldest = slots[next];
+    if (oldest) {
+      const tints = frames.get(oldest.index)!;
+      tints.delete(oldest.tint);
+      if (!tints.size) frames.delete(oldest.index);
+    }
+    const frame = oldest?.frame ?? new OffscreenCanvas(width, height);
+    slots[next] = { index, tint, frame };
+    next = (next + 1) % maxParticles;
     pixels.data.set(data);
     for (let channel = 0; channel < 3; channel++) {
       for (let i = channel; i < data.length; i += 4) pixels.data[i] *= tint[channel];
     }
     frame.getContext("2d")!.putImageData(pixels, 0, 0);
-    if (frame !== sprite) frames.set(tint, frame);
+    const tints = frames.get(index) ?? new Map<ParticleColor, OffscreenCanvas>();
+    tints.set(tint, frame);
+    frames.set(index, tints);
     return frame;
   };
 }
@@ -326,7 +349,7 @@ function Particles({ effect, pack }: { effect: Document; pack: Pack }) {
         // particles_alpha tests the texture alone and writes opaque color for surviving pixels.
         ctx.globalAlpha = cutout ? 1 : Math.min(1, (1 - t / age) * 4) * (color?.[3] ?? 1);
         if (sprite) {
-          ctx.drawImage(sprite(color), x, y, width, height);
+          ctx.drawImage(sprite(t, age, color), x, y, width, height);
         } else {
           ctx.fillStyle = color
             ? `rgb(${color[0] * 255} ${color[1] * 255} ${color[2] * 255})`
